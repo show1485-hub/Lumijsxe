@@ -1,0 +1,10 @@
+{
+  "version": "0.1.0-poc",
+  "name": "JSX 러너 (POC)",
+  "identifier": "jsx_runner_lv",
+  "author": "show1485-hub",
+  "description": "메시지의 jsx 코드블록을 iframe으로 렌더하는 러너. POC: iframe 실행 / CDN(React·Babel) 로드 / JSX 렌더 가능 여부 확인용.",
+  "entry_backend": "dist/backend.js",
+  "entry_frontend": "dist/frontend.js",
+  "minimum_lumiverse_version": "1.2.5"
+}
