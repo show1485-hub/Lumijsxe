@@ -23,6 +23,8 @@ export function setup(ctx) {
       'var S=document.getElementById("s");',
       'S.textContent="✅ iframe JS 실행됨 — React/Babel 로딩…";',
       'window.__JSX__=' + safe + ';',
+      // Bridge client: lumi.messages()/chat()/get(k)/set(k,v)/vars() -> Promises answered by the host.
+      'window.lumi=(function(){var q=0,p={};addEventListener("message",function(e){var d=e.data;if(d&&d.__jsxRes===1&&p[d.id]){(d.ok?p[d.id].r:p[d.id].j)(d.ok?d.data:new Error(d.error));delete p[d.id];}});function c(m,a){return new Promise(function(r,j){var i=++q;p[i]={r:r,j:j};parent.postMessage({__jsxReq:1,id:i,method:m,args:a||[]},"*");setTimeout(function(){if(p[i]){p[i].j(new Error("bridge timeout"));delete p[i];}},8000)})}return{messages:function(n){return c("messages",[n])},chat:function(){return c("chat")},get:function(k){return c("get",[k])},set:function(k,v){return c("set",[k,v])},vars:function(){return c("vars")}}})();',
       'function ping(){try{parent.postMessage({__jsxRunner:1,h:document.documentElement.scrollHeight+4},"*")}catch(e){}}',
       'function load(u){return new Promise(function(r,j){var e=document.createElement("script");e.src=u;e.onload=r;e.onerror=function(){j(new Error("load fail "+u))};document.head.appendChild(e)})}',
       '(async function(){',
@@ -35,8 +37,8 @@ export function setup(ctx) {
       'S.textContent="✅ CDN 로드됨 — JSX 렌더…";',
       // classic runtime -> React.createElement output (no ESM import), runnable via new Function
       'var out=Babel.transform(window.__JSX__,{presets:[["react",{runtime:"classic"}]]}).code;',
-      'var run=new Function("React","ReactDOM","root",out+"\\n;if(typeof App!==\\"undefined\\"){ReactDOM.createRoot(root).render(React.createElement(App));var b=document.getElementById(\\"s\\");if(b)b.remove();}else{document.getElementById(\\"s\\").textContent=\\"\\u26a0\\ufe0f App \\ucef4\\ud3ec\\ub10c\\ud2b8\\uac00 \\uc5c6\\uc5b4\\uc694 (function App(){...} \\ud544\\uc694)\\";}");',
-      'run(React,ReactDOM,root);',
+      'var run=new Function("React","ReactDOM","root","lumi",out+"\\n;if(typeof App!==\\"undefined\\"){ReactDOM.createRoot(root).render(React.createElement(App));var b=document.getElementById(\\"s\\");if(b)b.remove();}else{document.getElementById(\\"s\\").textContent=\\"\\u26a0\\ufe0f App \\ucef4\\ud3ec\\ub10c\\ud2b8\\uac00 \\uc5c6\\uc5b4\\uc694 (function App(){...} \\ud544\\uc694)\\";}");',
+      'run(React,ReactDOM,root,window.lumi);',
       '}catch(e){S.textContent="⚠️ 렌더 오류: "+(e&&e.message||e);}',
       'ping();setTimeout(ping,300);setTimeout(ping,1200);',
       '})();',
@@ -84,7 +86,8 @@ export function setup(ctx) {
     const iframe = doc.createElement('iframe');
     iframe.setAttribute('sandbox', 'allow-scripts');
     iframe.setAttribute('scrolling', 'no');
-    iframe.style.cssText = 'width:100%;border:1px solid var(--lumiverse-border,#3a3550);border-radius:10px;background:#141019;min-height:60px;display:block;margin:6px 0';
+    iframe.style.cssText = 'width:100%;border:0;background:transparent;min-height:40px;display:block;margin:6px 0';
+    iframe.setAttribute('allowtransparency', 'true');
     iframe.dataset.jsxId = id;
     iframe.srcdoc = buildSrcdoc(codeEl.textContent || '');
     frames.set(id, iframe);
@@ -97,9 +100,35 @@ export function setup(ctx) {
     scope.querySelectorAll('pre code').forEach((el) => { if (isJsxBlock(el)) mount(el); });
   }
 
+  const clone = (v) => { try { return JSON.parse(JSON.stringify(v == null ? null : v)); } catch { return null; } };
+  const activeChat = async () => { try { return ctx.getActiveChat ? await ctx.getActiveChat() : null; } catch { return null; } };
+  const varKey = (chat) => 'jsxrun:vars:' + ((chat && (chat.id || chat.chatId || chat.key)) || 'global');
+  const readVars = (chat) => { try { return JSON.parse(view.localStorage.getItem(varKey(chat)) || '{}'); } catch { return {}; } };
+
+  async function handleReq(e, d) {
+    let ok = true, data = null, error = '';
+    try {
+      if (d.method === 'messages') {
+        const n = (d.args && d.args[0]) || 30;
+        data = clone((ctx.messages && ctx.messages.getRecent) ? await ctx.messages.getRecent(n) : []);
+      } else if (d.method === 'chat') {
+        data = clone(await activeChat());
+      } else if (d.method === 'get' || d.method === 'set' || d.method === 'vars') {
+        const chat = await activeChat();
+        const store = readVars(chat);
+        if (d.method === 'get') data = clone(store[d.args[0]]);
+        else if (d.method === 'vars') data = clone(store);
+        else { store[d.args[0]] = d.args[1]; try { view.localStorage.setItem(varKey(chat), JSON.stringify(store)); } catch { /* best-effort */ } data = true; }
+      } else { ok = false; error = 'unknown method: ' + d.method; }
+    } catch (err) { ok = false; error = String((err && err.message) || err); }
+    try { e.source.postMessage({ __jsxRes: 1, id: d.id, ok, data, error }, '*'); } catch { /* iframe gone */ }
+  }
+
   const onMsg = (e) => {
     const d = e.data;
-    if (!d || d.__jsxRunner !== 1) return;
+    if (!d) return;
+    if (d.__jsxReq === 1) { handleReq(e, d); return; }
+    if (d.__jsxRunner !== 1) return;
     for (const iframe of frames.values()) {
       if (iframe.contentWindow === e.source && d.h) { iframe.style.height = Math.min(d.h, 4000) + 'px'; break; }
     }
