@@ -8,7 +8,7 @@ function setup(ctx) {
     const safe = JSON.stringify(code).replace(/</g, "\\u003c");
     return [
       '<!doctype html><html><head><meta charset="utf-8">',
-      "<style>html,body{margin:0;background:transparent;color:#e8e6f0;",
+      "<style>html,body{margin:0;background:transparent;color-scheme:dark;color:#e8e6f0;",
       "font:14px/1.5 system-ui,-apple-system,sans-serif}#s{padding:6px 8px;",
       "font:11px/1.4 ui-monospace,monospace;color:#9aa;white-space:pre-wrap}</style></head><body>",
       '<div id="root"></div><div id="s">⏳ iframe 부팅…</div>',
@@ -17,7 +17,7 @@ function setup(ctx) {
       'S.textContent="✅ iframe JS 실행됨 — React/Babel 로딩…";',
       "window.__JSX__=" + safe + ";",
       'window.lumi=(function(){var q=0,p={};addEventListener("message",function(e){var d=e.data;if(d&&d.__jsxRes===1&&p[d.id]){(d.ok?p[d.id].r:p[d.id].j)(d.ok?d.data:new Error(d.error));delete p[d.id];}});function c(m,a){return new Promise(function(r,j){var i=++q;p[i]={r:r,j:j};parent.postMessage({__jsxReq:1,id:i,method:m,args:a||[]},"*");setTimeout(function(){if(p[i]){p[i].j(new Error("bridge timeout"));delete p[i];}},8000)})}return{messages:function(n){return c("messages",[n])},chat:function(){return c("chat")},get:function(k){return c("get",[k])},set:function(k,v){return c("set",[k,v])},vars:function(){return c("vars")}}})();',
-      'function ping(){try{parent.postMessage({__jsxRunner:1,h:document.documentElement.scrollHeight+4},"*")}catch(e){}}',
+      'function ping(){var r=document.getElementById("root");var h=r?Math.ceil(r.getBoundingClientRect().height):0;var s=document.getElementById("s");if(s)h+=Math.ceil(s.getBoundingClientRect().height);try{parent.postMessage({__jsxRunner:1,h:(h||40)+2},"*")}catch(e){}}',
       'function load(u){return new Promise(function(r,j){var e=document.createElement("script");e.src=u;e.onload=r;e.onerror=function(){j(new Error("load fail "+u))};document.head.appendChild(e)})}',
       "(async function(){",
       "try{",
@@ -30,6 +30,7 @@ function setup(ctx) {
       'var out=Babel.transform(window.__JSX__,{presets:[["react",{runtime:"classic"}]]}).code;',
       'var run=new Function("React","ReactDOM","root","lumi",out+"\\n;if(typeof App!==\\"undefined\\"){ReactDOM.createRoot(root).render(React.createElement(App));var b=document.getElementById(\\"s\\");if(b)b.remove();}else{document.getElementById(\\"s\\").textContent=\\"\\u26a0\\ufe0f App \\ucef4\\ud3ec\\ub10c\\ud2b8\\uac00 \\uc5c6\\uc5b4\\uc694 (function App(){...} \\ud544\\uc694)\\";}");',
       "run(React,ReactDOM,root,window.lumi);",
+      "try{new ResizeObserver(ping).observe(root)}catch(e){}",
       '}catch(e){S.textContent="⚠️ 렌더 오류: "+(e&&e.message||e);}',
       "ping();setTimeout(ping,300);setTimeout(ping,1200);",
       "})();",
