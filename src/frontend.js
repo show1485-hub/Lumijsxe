@@ -41,9 +41,36 @@ export function setup(ctx) {
     ].join('');
   }
 
+  // Lumiverse tags a code block's language in different ways (class, data-attr, or a visible
+  // header label like "JSX"); check all of them walking up a few ancestors.
+  function detectLang(codeEl) {
+    let el = codeEl;
+    const roots = [];
+    for (let i = 0; el && i < 5; i++) { roots.push(el); el = el.parentElement; }
+    for (const r of roots) {
+      const cls = (r.className && r.className.toString) ? r.className.toString() : '';
+      const m = cls.match(/language-([a-z0-9]+)/i);
+      if (m) return m[1].toLowerCase();
+      const b = cls.match(/\b(jsx|tsx|react)\b/i);
+      if (b) return b[1].toLowerCase();
+      if (r.getAttribute) {
+        const d = r.getAttribute('data-language') || r.getAttribute('data-lang') || r.getAttribute('data-code-language');
+        if (d) return d.toLowerCase();
+      }
+    }
+    const wrap = roots[Math.min(3, roots.length - 1)];
+    if (wrap && wrap.querySelectorAll) {
+      for (const node of wrap.querySelectorAll('*')) {
+        if (node.children.length) continue;
+        const t = (node.textContent || '').trim().toLowerCase();
+        if (t === 'jsx' || t === 'tsx' || t === 'react') return t;
+      }
+    }
+    return '';
+  }
   function isJsxBlock(codeEl) {
-    const cls = (codeEl.className || '') + ' ' + ((codeEl.parentElement && codeEl.parentElement.className) || '');
-    return /(^|[\s_-])(jsx|lumi-?jsx|react)(\b|[\s_-])/i.test(cls);
+    const l = detectLang(codeEl);
+    return l === 'jsx' || l === 'tsx' || l === 'react';
   }
 
   function mount(codeEl) {
