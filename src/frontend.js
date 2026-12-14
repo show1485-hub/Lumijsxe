@@ -24,7 +24,7 @@ export function setup(ctx) {
       'S.textContent="✅ iframe JS 실행됨 — React/Babel 로딩…";',
       'window.__JSX__=' + safe + ';',
       // Bridge client: lumi.messages()/chat()/get(k)/set(k,v)/vars() -> Promises answered by the host.
-      'window.lumi=(function(){var q=0,p={};addEventListener("message",function(e){var d=e.data;if(d&&d.__jsxRes===1&&p[d.id]){(d.ok?p[d.id].r:p[d.id].j)(d.ok?d.data:new Error(d.error));delete p[d.id];}});function c(m,a){return new Promise(function(r,j){var i=++q;p[i]={r:r,j:j};parent.postMessage({__jsxReq:1,id:i,method:m,args:a||[]},"*");setTimeout(function(){if(p[i]){p[i].j(new Error("bridge timeout"));delete p[i];}},8000)})}return{messages:function(n){return c("messages",[n])},chat:function(){return c("chat")},get:function(k){return c("get",[k])},set:function(k,v){return c("set",[k,v])},vars:function(){return c("vars")}}})();',
+      'window.lumi=(function(){var q=0,p={},L=[];addEventListener("message",function(e){var d=e.data;if(!d)return;if(d.__jsxRes===1&&p[d.id]){(d.ok?p[d.id].r:p[d.id].j)(d.ok?d.data:new Error(d.error));delete p[d.id];return}if(d.__jsxEvent){L.forEach(function(f){try{f(d.__jsxEvent,d.payload)}catch(_){}})}});function c(m,a){return new Promise(function(r,j){var i=++q;p[i]={r:r,j:j};parent.postMessage({__jsxReq:1,id:i,method:m,args:a||[]},"*");setTimeout(function(){if(p[i]){p[i].j(new Error("bridge timeout"));delete p[i]}},8000)})}return{messages:function(n){return c("messages",[n])},lastMessage:function(){return c("lastMessage")},chat:function(){return c("chat")},character:function(){return c("character")},get:function(k){return c("get",[k])},set:function(k,v){return c("set",[k,v])},vars:function(){return c("vars")},getGlobal:function(k){return c("getGlobal",[k])},setGlobal:function(k,v){return c("setGlobal",[k,v])},onChange:function(cb){L.push(cb);return function(){var i=L.indexOf(cb);if(i>=0)L.splice(i,1)}}}})();',
       // Measure the content (#root), not documentElement.scrollHeight — the latter includes the iframe viewport and never shrinks (white gap).
       'function ping(){var r=document.getElementById("root");var h=r?Math.ceil(r.getBoundingClientRect().height):0;var s=document.getElementById("s");if(s)h+=Math.ceil(s.getBoundingClientRect().height);try{parent.postMessage({__jsxRunner:1,h:(h||40)+2},"*")}catch(e){}}',
       'function load(u){return new Promise(function(r,j){var e=document.createElement("script");e.src=u;e.onload=r;e.onerror=function(){j(new Error("load fail "+u))};document.head.appendChild(e)})}',
@@ -107,24 +107,37 @@ export function setup(ctx) {
   const varKey = (chat) => 'jsxrun:vars:' + ((chat && (chat.id || chat.chatId || chat.key)) || 'global');
   const readVars = (chat) => { try { return JSON.parse(view.localStorage.getItem(varKey(chat)) || '{}'); } catch { return {}; } };
 
+  const getRecent = async (n) => clone((ctx.messages && ctx.messages.getRecent) ? await ctx.messages.getRecent(n) : []);
+  const GKEY = 'jsxrun:global';
+  const readGlobal = () => { try { return JSON.parse(view.localStorage.getItem(GKEY) || '{}'); } catch { return {}; } };
+
   async function handleReq(e, d) {
     let ok = true, data = null, error = '';
+    const a = d.args || [];
     try {
-      if (d.method === 'messages') {
-        const n = (d.args && d.args[0]) || 30;
-        data = clone((ctx.messages && ctx.messages.getRecent) ? await ctx.messages.getRecent(n) : []);
-      } else if (d.method === 'chat') {
-        data = clone(await activeChat());
-      } else if (d.method === 'get' || d.method === 'set' || d.method === 'vars') {
+      if (d.method === 'messages') { data = await getRecent(a[0] || 30); }
+      else if (d.method === 'lastMessage') { const r = await getRecent(1); data = clone((r && r[r.length - 1]) || null); }
+      else if (d.method === 'chat' || d.method === 'character') { data = clone(await activeChat()); }
+      else if (d.method === 'get' || d.method === 'set' || d.method === 'vars') {
         const chat = await activeChat();
         const store = readVars(chat);
-        if (d.method === 'get') data = clone(store[d.args[0]]);
+        if (d.method === 'get') data = clone(store[a[0]]);
         else if (d.method === 'vars') data = clone(store);
-        else { store[d.args[0]] = d.args[1]; try { view.localStorage.setItem(varKey(chat), JSON.stringify(store)); } catch { /* best-effort */ } data = true; }
+        else { store[a[0]] = a[1]; try { view.localStorage.setItem(varKey(chat), JSON.stringify(store)); } catch { /* best-effort */ } data = true; }
+      } else if (d.method === 'getGlobal' || d.method === 'setGlobal') {
+        const store = readGlobal();
+        if (d.method === 'getGlobal') data = clone(store[a[0]]);
+        else { store[a[0]] = a[1]; try { view.localStorage.setItem(GKEY, JSON.stringify(store)); } catch { /* best-effort */ } data = true; }
       } else { ok = false; error = 'unknown method: ' + d.method; }
     } catch (err) { ok = false; error = String((err && err.message) || err); }
     try { e.source.postMessage({ __jsxRes: 1, id: d.id, ok, data, error }, '*'); } catch { /* iframe gone */ }
   }
+
+  // Forward chat state changes to all frames so UIs can refresh (lumi.onChange).
+  let bTimer = null;
+  const broadcast = (name) => { frames.forEach((f) => { try { f.contentWindow && f.contentWindow.postMessage({ __jsxEvent: name || 'change' }, '*'); } catch { /* gone */ } }); };
+  let stateOff = null;
+  try { if (ctx.state && ctx.state.subscribe) stateOff = ctx.state.subscribe(() => { if (!bTimer) bTimer = view.setTimeout(() => { bTimer = null; broadcast('change'); }, 150); }); } catch { /* optional */ }
 
   const onMsg = (e) => {
     const d = e.data;
@@ -146,6 +159,8 @@ export function setup(ctx) {
     view.removeEventListener('message', onMsg);
     obs.disconnect();
     if (timer) view.clearTimeout(timer);
+    if (bTimer) view.clearTimeout(bTimer);
+    if (stateOff) { try { stateOff(); } catch { /* ignore */ } }
     frames.forEach((f) => f.remove());
     frames.clear();
     doc.querySelectorAll('pre[data-jsx-runner]').forEach((pre) => { pre.style.display = ''; delete pre.dataset.jsxRunner; });
