@@ -4,11 +4,14 @@
 // Why an iframe: the user's code runs in a separate context the Spindle bundle scanner does not inspect,
 // and the transpiler lives inside the iframe srcdoc STRING (scanner ignores eval/Function inside string literals).
 
+import { TEMPLATES, buildTemplate } from './templates.js';
+
 export function setup(ctx) {
   const doc = (ctx?.window && ctx.window.document) || document;
   const view = doc.defaultView || window;
   let seq = 0;
   const frames = new Map(); // id -> iframe, for postMessage height routing
+  const srcs = new Map(); // id -> last rendered source
 
   // Build the iframe document. User JSX should define `function App() { return <...> }`.
   function buildSrcdoc(code) {
@@ -70,14 +73,19 @@ export function setup(ctx) {
       for (const node of wrap.querySelectorAll('*')) {
         if (node.children.length) continue;
         const t = (node.textContent || '').trim().toLowerCase();
-        if (t === 'jsx' || t === 'tsx' || t === 'react') return t;
+        if (t === 'jsx' || t === 'tsx' || t === 'react' || TEMPLATES[t]) return t;
       }
     }
     return '';
   }
   function isJsxBlock(codeEl) {
     const l = detectLang(codeEl);
-    return l === 'jsx' || l === 'tsx' || l === 'react';
+    return l === 'jsx' || l === 'tsx' || l === 'react' || !!TEMPLATES[l];
+  }
+  // Template blocks (```kakao etc.) carry data only; wrap them with the built-in JSX template.
+  function sourceFor(codeEl) {
+    const raw = codeEl.textContent || '';
+    return buildTemplate(detectLang(codeEl), raw) || raw;
   }
 
   function mount(codeEl) {
@@ -91,15 +99,32 @@ export function setup(ctx) {
     iframe.style.cssText = 'width:100%;border:0;background:transparent;min-height:40px;display:block;margin:6px 0';
     iframe.setAttribute('allowtransparency', 'true');
     iframe.dataset.jsxId = id;
-    iframe.srcdoc = buildSrcdoc(codeEl.textContent || '');
+    const src = sourceFor(codeEl);
+    iframe.srcdoc = buildSrcdoc(src);
     frames.set(id, iframe);
+    pre.dataset.jsxId = id;
+    srcs.set(id, src);
     pre.style.display = 'none';
     pre.insertAdjacentElement('afterend', iframe);
   }
 
   function scan(root) {
     const scope = (root && root.querySelectorAll) ? root : doc;
-    scope.querySelectorAll('pre code').forEach((el) => { if (isJsxBlock(el)) mount(el); });
+    scope.querySelectorAll('pre code').forEach((el) => {
+      if (!isJsxBlock(el)) return;
+      const pre = el.closest('pre') || el.parentElement;
+      if (pre && pre.dataset.jsxRunner) refresh(pre, el); else mount(el);
+    });
+  }
+  // While a reply streams, the code block keeps growing: re-render when its text changes.
+  function refresh(pre, codeEl) {
+    const id = pre.dataset.jsxId;
+    const iframe = id && frames.get(id);
+    if (!iframe) return;
+    const src = sourceFor(codeEl);
+    if (srcs.get(id) === src) return;
+    srcs.set(id, src);
+    iframe.srcdoc = buildSrcdoc(src);
   }
 
   const clone = (v) => { try { return JSON.parse(JSON.stringify(v == null ? null : v)); } catch { return null; } };
@@ -152,7 +177,7 @@ export function setup(ctx) {
 
   let timer = null;
   const obs = new view.MutationObserver(() => { if (!timer) timer = view.setTimeout(() => { timer = null; scan(); }, 120); });
-  obs.observe(doc.body, { childList: true, subtree: true });
+  obs.observe(doc.body, { childList: true, subtree: true, characterData: true });
   scan();
 
   return () => {
@@ -163,6 +188,7 @@ export function setup(ctx) {
     if (stateOff) { try { stateOff(); } catch { /* ignore */ } }
     frames.forEach((f) => f.remove());
     frames.clear();
-    doc.querySelectorAll('pre[data-jsx-runner]').forEach((pre) => { pre.style.display = ''; delete pre.dataset.jsxRunner; });
+    srcs.clear();
+    doc.querySelectorAll('pre[data-jsx-runner]').forEach((pre) => { pre.style.display = ''; delete pre.dataset.jsxRunner; delete pre.dataset.jsxId; });
   };
 }
