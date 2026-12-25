@@ -18,6 +18,7 @@ function parse(raw){
 }
 function rest(p,i){ return p.slice(i).join(' | '); }
 var D = parse(RAW);
+var H = 560;
 var PALETTE=['#f4a6a6','#a6c8f4','#b9e3a1','#f4d6a6','#cdb4f4','#a6f0e6','#f4b4dd'];
 function hue(s){ var h=0; s=String(s||''); for(var i=0;i<s.length;i++) h=(h*31+s.charCodeAt(i))|0; return PALETTE[Math.abs(h)%PALETTE.length]; }
 function Avatar(props){
@@ -49,8 +50,14 @@ function Bubbles(props){
   return <div>{out}</div>;
 }
 function Phone(props){
-  return <div style={{maxWidth:380,margin:'0 auto',borderRadius:18,overflow:'hidden',
+  return <div style={{maxWidth:380,height:H,margin:'0 auto',borderRadius:18,overflow:'hidden',display:'flex',flexDirection:'column',
     border:'1px solid #00000033',boxShadow:'0 4px 18px #0005',fontFamily:'system-ui,-apple-system,sans-serif'}}>{props.children}</div>;
+}
+// Scrollable middle area; bottom=true keeps it scrolled to the latest message.
+function Scroll(props){
+  var ref=React.useRef(null);
+  React.useEffect(function(){ if(props.bottom&&ref.current) ref.current.scrollTop=ref.current.scrollHeight; });
+  return <div ref={ref} style={Object.assign({flex:1,minHeight:0,overflowY:'auto'},props.style||{})}>{props.children}</div>;
 }
 `;
 var KAKAO = `
@@ -62,9 +69,9 @@ function App(){
       <b style={{fontSize:14,flex:1}}>{m.room||'카카오톡'}</b>
       <span style={{fontSize:13,opacity:.7}}>☰</span>
     </div>
-    <div style={{background:'#b2c7d9',padding:'4px 12px 14px',minHeight:80}}>
+    <Scroll bottom style={{background:'#b2c7d9',padding:'4px 12px 14px'}}>
       <Bubbles rows={rows} me={m.me}/>
-    </div>
+    </Scroll>
     <div style={{background:'#fff',padding:'8px 10px',display:'flex',gap:8,alignItems:'center'}}>
       <div style={{flex:1,background:'#f3f4f6',borderRadius:16,padding:'6px 12px',fontSize:12,color:'#9ca3af'}}>메시지 입력</div>
       <div style={{background:'#fee500',borderRadius:12,padding:'5px 10px',fontSize:12,color:'#3c1e1e',fontWeight:700}}>전송</div>
@@ -87,17 +94,17 @@ function App(){
         <span onClick={function(){setSel(null);}} style={{fontSize:13,cursor:'pointer',padding:'2px 6px',borderRadius:8,background:'#ffffff66'}}>‹ 목록</span>
         <b style={{fontSize:14,flex:1}}>{sel}</b>
       </div>
-      <div style={{background:'#b2c7d9',padding:'4px 12px 14px',minHeight:80}}>
+      <Scroll bottom style={{background:'#b2c7d9',padding:'4px 12px 14px'}}>
         {rows.length? <Bubbles rows={rows} me={owner}/> :
           <div style={{textAlign:'center',color:'#4b5563',fontSize:12,padding:'24px 0'}}>대화 내용이 지워져 있어요…</div>}
-      </div>
+      </Scroll>
     </Phone>;
   }
   return <Phone>{top}
     <div style={{background:'#fff',padding:'12px 14px 4px',display:'flex',justifyContent:'space-between',alignItems:'center'}}>
       <b style={{fontSize:17,color:'#111'}}>채팅</b><span style={{fontSize:13,color:'#6b7280'}}>\uD83D\uDD0D ⊕ ⚙</span>
     </div>
-    <div style={{background:'#fff',paddingBottom:6}}>
+    <Scroll style={{background:'#fff',paddingBottom:6}}>
       {list.map(function(p,i){
         var room=p[0]||'', last=p[1]||'', time=p[2]||'', unread=p[3]||'';
         var has=!!opens[room];
@@ -113,7 +120,7 @@ function App(){
           </div>
         </div>;
       })}
-    </div>
+    </Scroll>
   </Phone>;
 }
 `;
@@ -132,7 +139,7 @@ function Results(props){
   })}</div>;
 }
 function Bar(props){
-  return <div style={{display:'flex',alignItems:'center',gap:8,padding:'10px 12px',background:'#fff',borderBottom:'1px solid #eef0f3'}}>
+  return <div style={{display:'flex',alignItems:'center',gap:8,padding:'10px 12px',background:'#fff',borderBottom:'1px solid #eef0f3',flexShrink:0}}>
     <Logo/>
     <div style={{flex:1,border:'1px solid #dfe1e5',borderRadius:20,padding:'6px 12px',fontSize:13,color:'#111',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>\uD83D\uDD0D {props.q}</div>
   </div>;
@@ -141,11 +148,13 @@ function Bar(props){
 var BOGGLE = `
 function App(){
   var q=D.meta.q||'', rows=D.secs[0].rows;
-  return <Phone><div style={{background:'#fff'}}>
+  return <Phone>
     <Bar q={q}/>
-    <div style={{fontSize:11,color:'#9ca3af',padding:'6px 14px 0'}}>검색결과 약 {(rows.length*1234567).toLocaleString()}개</div>
-    <Results rows={rows}/>
-  </div></Phone>;
+    <Scroll style={{background:'#fff'}}>
+      <div style={{fontSize:11,color:'#9ca3af',padding:'6px 14px 0'}}>검색결과 약 {(rows.length*1234567).toLocaleString()}개</div>
+      <Results rows={rows}/>
+    </Scroll>
+  </Phone>;
 }
 `;
 var BOGGLE_LOG = `
@@ -158,14 +167,17 @@ function App(){
     <span>\uD83D\uDD13 {owner}의 휴대폰</span><span style={{color:'#fca5a5'}}>● 몰래 보는 중</span></div>;
   if(sel!==null){
     var rows=opens[sel]||[];
-    return <Phone>{top}<div style={{background:'#fff'}}>
-      <div style={{padding:'8px 12px 0'}}><span onClick={function(){setSel(null);}} style={{fontSize:12,cursor:'pointer',color:'#3b3fd8'}}>‹ 검색 기록</span></div>
+    return <Phone>{top}
+      <div style={{padding:'8px 12px 0',background:'#fff'}}><span onClick={function(){setSel(null);}} style={{fontSize:12,cursor:'pointer',color:'#3b3fd8'}}>‹ 검색 기록</span></div>
       <Bar q={sel}/>
-      {rows.length? <Results rows={rows}/> : <div style={{textAlign:'center',color:'#9ca3af',fontSize:12,padding:'24px 0'}}>기록만 남아 있어요</div>}
-    </div></Phone>;
+      <Scroll style={{background:'#fff'}}>
+        {rows.length? <Results rows={rows}/> : <div style={{textAlign:'center',color:'#9ca3af',fontSize:12,padding:'24px 0'}}>기록만 남아 있어요</div>}
+      </Scroll>
+    </Phone>;
   }
-  return <Phone>{top}<div style={{background:'#fff'}}>
-    <div style={{padding:'12px 14px 6px',display:'flex',alignItems:'center',gap:8}}><Logo/><b style={{fontSize:14,color:'#111'}}>검색 기록</b></div>
+  return <Phone>{top}
+    <div style={{padding:'12px 14px 6px',display:'flex',alignItems:'center',gap:8,background:'#fff'}}><Logo/><b style={{fontSize:14,color:'#111'}}>검색 기록</b></div>
+    <Scroll style={{background:'#fff'}}>
     {hist.map(function(p,i){
       var time=p[0]||'', q=rest(p,1), has=!!opens[q];
       return <div key={i} onClick={function(){setSel(q);}} style={{display:'flex',gap:10,alignItems:'center',padding:'9px 14px',borderTop:'1px solid #f1f2f4',cursor:'pointer',background:has?'#f5f3ff':'transparent'}}>
@@ -174,7 +186,8 @@ function App(){
         <span style={{fontSize:10.5,color:'#9ca3af',whiteSpace:'nowrap'}}>{time}</span>
       </div>;
     })}
-  </div></Phone>;
+    </Scroll>
+  </Phone>;
 }
 `;
 var TEMPLATES = {
