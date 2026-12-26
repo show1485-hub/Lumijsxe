@@ -29,31 +29,8 @@ var PALETTE=['#f4a6a6','#a6c8f4','#b9e3a1','#f4d6a6','#cdb4f4','#a6f0e6','#f4b4d
 function hue(s){ var h=0; s=String(s||''); for(var i=0;i<s.length;i++) h=(h*31+s.charCodeAt(i))|0; return PALETTE[Math.abs(h)%PALETTE.length]; }
 function Avatar(props){
   var n=String(props.name||'?');
-  return <div style={{width:props.size||34,height:props.size||34,borderRadius:'38%',background:hue(n),flexShrink:0,
+  return <div style={{width:props.size||34,height:props.size||34,borderRadius:'40%',background:hue(n),flexShrink:0,
     display:'flex',alignItems:'center',justifyContent:'center',fontWeight:700,fontSize:(props.size||34)*0.42,color:'#3a3a3a'}}>{n.charAt(0)}</div>;
-}
-function Bubbles(props){
-  var me=props.me, rows=props.rows, out=[], prev=null;
-  rows.forEach(function(p,i){
-    var name=p[0]||'', time=p[1]||'', text=rest(p,2);
-    var mine = me && name===me;
-    var first = name!==prev; prev=name;
-    var bubble = <div style={{maxWidth:'72%',padding:'7px 10px',borderRadius:14,
-      borderTopRightRadius: mine&&first?4:14, borderTopLeftRadius: !mine&&first?4:14,
-      background: mine?'#fee500':'#ffffff', color:'#191919', fontSize:13.5, lineHeight:1.45,
-      whiteSpace:'pre-wrap', wordBreak:'break-word'}}>{text}</div>;
-    var t = <div style={{fontSize:10,color:'#4b5563',alignSelf:'flex-end',margin:'0 4px',whiteSpace:'nowrap'}}>{time}</div>;
-    out.push(mine
-      ? <div key={i} style={{display:'flex',justifyContent:'flex-end',marginTop:first?10:3}}>{t}{bubble}</div>
-      : <div key={i} style={{display:'flex',gap:7,marginTop:first?10:3}}>
-          <div style={{width:34,flexShrink:0}}>{first?<Avatar name={name}/>:null}</div>
-          <div style={{flex:1,minWidth:0}}>
-            {first?<div style={{fontSize:11.5,color:'#374151',marginBottom:3}}>{name}</div>:null}
-            <div style={{display:'flex'}}>{bubble}{t}</div>
-          </div>
-        </div>);
-  });
-  return <div>{out}</div>;
 }
 function Phone(props){
   return <div style={{maxWidth:380,height:H,margin:'0 auto',borderRadius:18,overflow:'hidden',display:'flex',flexDirection:'column',
@@ -65,25 +42,65 @@ function Scroll(props){
   React.useEffect(function(){ if(props.bottom&&ref.current) ref.current.scrollTop=ref.current.scrollHeight; });
   return <div ref={ref} style={Object.assign({flex:1,minHeight:0,overflowY:'auto'},props.style||{})}>{props.children}</div>;
 }
+// Messenger-style bubbles: squircle avatar + name on the first message of a group, tail on the
+// first bubble, time only on the last bubble of a same-sender/same-minute run.
+function Bubbles(props){
+  var me=props.me, rows=props.rows, out=[];
+  rows.forEach(function(p,i){
+    var name=p[0]||'', time=p[1]||'', text=rest(p,2);
+    var prev=rows[i-1], next=rows[i+1];
+    var mine = !!me && name===me;
+    var first = !prev || prev[0]!==name;
+    var showTime = !next || next[0]!==name || (next[1]||'')!==time;
+    var tail = first ? <div style={{position:'absolute',top:0,width:0,height:0,
+      borderTop:'9px solid '+(mine?'#fee500':'#ffffff'),
+      left: mine?'auto':-5, right: mine?-5:'auto',
+      borderLeft: mine?'0 solid transparent':'9px solid transparent',
+      borderRight: mine?'9px solid transparent':'0 solid transparent'}}/> : null;
+    var bubble = <div style={{position:'relative',maxWidth:'100%',padding:'7px 10px',borderRadius:12,
+      background: mine?'#fee500':'#ffffff', color:'#111', fontSize:13.5, lineHeight:1.42,
+      whiteSpace:'pre-wrap', wordBreak:'break-word'}}>{tail}{text}</div>;
+    var t = showTime ? <div style={{fontSize:9.5,color:'#55606b',alignSelf:'flex-end',margin:'0 5px',whiteSpace:'nowrap',flexShrink:0}}>{time}</div> : null;
+    out.push(mine
+      ? <div key={i} style={{display:'flex',justifyContent:'flex-end',alignItems:'flex-end',marginTop:first?12:4,paddingLeft:56}}>{t}{bubble}</div>
+      : <div key={i} style={{display:'flex',gap:8,marginTop:first?12:4,paddingRight:56}}>
+          <div style={{width:38,flexShrink:0}}>{first?<Avatar name={name} size={38}/>:null}</div>
+          <div style={{minWidth:0,flex:1}}>
+            {first?<div style={{fontSize:11.5,color:'#3e4852',margin:'0 0 4px 2px'}}>{name}</div>:null}
+            <div style={{display:'flex',alignItems:'flex-end'}}>{bubble}{t}</div>
+          </div>
+        </div>);
+  });
+  return <div>{out}</div>;
+}
+function Icon(props){ return <span style={{display:'inline-flex',width:22,justifyContent:'center',fontSize:props.size||16,opacity:props.dim?.55:.85}}>{props.c}</span>; }
+// Chat room screen shared by !카톡 and the peek view.
+function Room(props){
+  return <Phone>
+    {props.top}
+    <div style={{background:'#bacee0',padding:'10px 12px 8px',display:'flex',alignItems:'center',gap:8,color:'#1c2630',flexShrink:0}}>
+      <span onClick={props.onBack} style={{fontSize:22,lineHeight:1,cursor:props.onBack?'pointer':'default',padding:'0 4px'}}>‹</span>
+      <b style={{fontSize:15,flex:1,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{props.title}</b>
+      <Icon c="⌕" size={18}/><Icon c="≡" size={18}/>
+    </div>
+    <Scroll bottom style={{background:'#bacee0',padding:'0 12px 14px'}}>
+      {props.date?<div style={{textAlign:'center',margin:'10px 0 2px'}}><span style={{background:'#0000001f',color:'#fff',fontSize:10.5,padding:'3px 10px',borderRadius:10}}>{props.date}</span></div>:null}
+      {props.children}
+    </Scroll>
+    <div style={{background:'#fff',padding:'7px 8px',display:'flex',gap:6,alignItems:'center',flexShrink:0}}>
+      <Icon c="＋" size={18} dim/>
+      <div style={{flex:1,background:'#f4f4f4',borderRadius:18,padding:'7px 12px',fontSize:12.5,color:'#a3a3a3'}}>메시지 입력</div>
+      <Icon c="☺" size={18} dim/>
+      <div style={{background:'#fee500',borderRadius:'50%',width:30,height:30,display:'flex',alignItems:'center',justifyContent:'center',fontSize:14,color:'#3c1e1e'}}>➤</div>
+    </div>
+  </Phone>;
+}
 `;
 
 const KAKAO = `
 function App(){
-  var m=D.meta, rows=D.secs[0].rows;
-  return <Phone>
-    <div style={{background:'#a9bdce',padding:'10px 12px',display:'flex',alignItems:'center',gap:8,color:'#1f2937'}}>
-      <span style={{fontSize:16}}>‹</span>
-      <b style={{fontSize:14,flex:1}}>{m.room||'카카오톡'}</b>
-      <span style={{fontSize:13,opacity:.7}}>☰</span>
-    </div>
-    <Scroll bottom style={{background:'#b2c7d9',padding:'4px 12px 14px'}}>
-      <Bubbles rows={rows} me={m.me}/>
-    </Scroll>
-    <div style={{background:'#fff',padding:'8px 10px',display:'flex',gap:8,alignItems:'center'}}>
-      <div style={{flex:1,background:'#f3f4f6',borderRadius:16,padding:'6px 12px',fontSize:12,color:'#9ca3af'}}>메시지 입력</div>
-      <div style={{background:'#fee500',borderRadius:12,padding:'5px 10px',fontSize:12,color:'#3c1e1e',fontWeight:700}}>전송</div>
-    </div>
-  </Phone>;
+  var m=D.meta;
+  return <Room title={m.room||'채팅'} date={m.date}><Bubbles rows={D.secs[0].rows} me={m.me}/></Room>;
 }
 `;
 
@@ -93,42 +110,40 @@ function App(){
   var list=(D.secs.filter(function(s){return s.name==='rooms';})[0]||{rows:[]}).rows;
   var opens={}; D.secs.forEach(function(s){ if(s.name==='open') opens[s.arg]=s.rows; });
   var st=React.useState(null), sel=st[0], setSel=st[1];
-  var top = <div style={{background:'#1f1f1f',color:'#fff',fontSize:11,padding:'6px 12px',display:'flex',justifyContent:'space-between'}}>
+  var top = <div style={{background:'#1f1f1f',color:'#fff',fontSize:11,padding:'6px 12px',display:'flex',justifyContent:'space-between',flexShrink:0}}>
     <span>🔓 {owner}의 휴대폰</span><span style={{color:'#fca5a5'}}>● 몰래 보는 중</span></div>;
   if(sel!==null){
     var rows=opens[sel]||[];
-    return <Phone>{top}
-      <div style={{background:'#a9bdce',padding:'10px 12px',display:'flex',alignItems:'center',gap:8,color:'#1f2937'}}>
-        <span onClick={function(){setSel(null);}} style={{fontSize:13,cursor:'pointer',padding:'2px 6px',borderRadius:8,background:'#ffffff66'}}>‹ 목록</span>
-        <b style={{fontSize:14,flex:1}}>{sel}</b>
-      </div>
-      <Scroll bottom style={{background:'#b2c7d9',padding:'4px 12px 14px'}}>
-        {rows.length? <Bubbles rows={rows} me={owner}/> :
-          <div style={{textAlign:'center',color:'#4b5563',fontSize:12,padding:'24px 0'}}>대화 내용이 지워져 있어요…</div>}
-      </Scroll>
-    </Phone>;
+    return <Room top={top} title={sel} onBack={function(){setSel(null);}}>
+      {rows.length? <Bubbles rows={rows} me={owner}/> :
+        <div style={{textAlign:'center',color:'#55606b',fontSize:12,padding:'40px 0'}}>대화 내용이 지워져 있어요…</div>}
+    </Room>;
   }
+  var tabs=[['👤',0],['💬',1],['◎',0],['🛍',0],['⋯',0]];
   return <Phone>{top}
-    <div style={{background:'#fff',padding:'12px 14px 4px',display:'flex',justifyContent:'space-between',alignItems:'center'}}>
-      <b style={{fontSize:17,color:'#111'}}>채팅</b><span style={{fontSize:13,color:'#6b7280'}}>🔍 ⊕ ⚙</span>
+    <div style={{background:'#fff',padding:'14px 16px 8px',display:'flex',justifyContent:'space-between',alignItems:'center',flexShrink:0}}>
+      <b style={{fontSize:19,color:'#111'}}>채팅 <span style={{fontSize:12,opacity:.5}}>▾</span></b>
+      <span style={{color:'#222'}}><Icon c="⌕" size={19}/><Icon c="⊕" size={17}/><Icon c="⚙" size={16}/></span>
     </div>
-    <Scroll style={{background:'#fff',paddingBottom:6}}>
+    <Scroll style={{background:'#fff'}}>
       {list.map(function(p,i){
         var room=p[0]||'', last=p[1]||'', time=p[2]||'', unread=p[3]||'';
-        var has=!!opens[room];
-        return <div key={i} onClick={function(){setSel(room);}} style={{display:'flex',gap:10,alignItems:'center',padding:'9px 14px',cursor:'pointer',background:has?'#fffbea':'transparent'}}>
-          <Avatar name={room} size={40}/>
+        return <div key={i} onClick={function(){setSel(room);}} style={{display:'flex',gap:12,alignItems:'center',padding:'8px 16px',cursor:'pointer'}}>
+          <Avatar name={room} size={46}/>
           <div style={{flex:1,minWidth:0}}>
-            <div style={{fontSize:13.5,fontWeight:600,color:'#111'}}>{room}{has?<span style={{marginLeft:5,fontSize:10,color:'#b45309'}}>●</span>:null}</div>
-            <div style={{fontSize:12,color:'#6b7280',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{last}</div>
+            <div style={{fontSize:14,fontWeight:700,color:'#111',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{room}</div>
+            <div style={{fontSize:12.5,color:'#7b7b7b',marginTop:2,overflow:'hidden',display:'-webkit-box',WebkitLineClamp:2,WebkitBoxOrient:'vertical',lineHeight:1.35}}>{last}</div>
           </div>
-          <div style={{textAlign:'right',flexShrink:0}}>
-            <div style={{fontSize:10.5,color:'#9ca3af'}}>{time}</div>
-            {unread && unread!=='0' ? <div style={{display:'inline-block',marginTop:3,background:'#ff4b4b',color:'#fff',borderRadius:9,fontSize:10.5,padding:'1px 6px',fontWeight:700}}>{unread}</div> : null}
+          <div style={{textAlign:'right',flexShrink:0,alignSelf:'flex-start',paddingTop:3}}>
+            <div style={{fontSize:10.5,color:'#a0a0a0'}}>{time}</div>
+            {unread && unread!=='0' ? <div style={{display:'inline-block',marginTop:5,background:'#ff5b3a',color:'#fff',borderRadius:10,fontSize:10.5,padding:'1px 6px',fontWeight:700,minWidth:8,textAlign:'center'}}>{unread}</div> : null}
           </div>
         </div>;
       })}
     </Scroll>
+    <div style={{background:'#fafafa',borderTop:'1px solid #ececec',display:'flex',justifyContent:'space-around',padding:'8px 0 10px',flexShrink:0}}>
+      {tabs.map(function(t,i){return <span key={i} style={{fontSize:18,opacity:t[1]?1:.35,filter:t[1]?'none':'grayscale(1)'}}>{t[0]}</span>;})}
+    </div>
   </Phone>;
 }
 `;

@@ -104,8 +104,25 @@ export function setup(ctx) {
     frames.set(id, iframe);
     pre.dataset.jsxId = id;
     srcs.set(id, src);
-    pre.style.display = 'none';
-    pre.insertAdjacentElement('afterend', iframe);
+    // Hide the whole code-block card (language label + copy button), not only the <pre>.
+    const box = blockWrapper(pre);
+    box.style.display = 'none';
+    box.dataset.jsxHidden = '1';
+    box.insertAdjacentElement('afterend', iframe);
+  }
+
+  // Climb from <pre> to the host's code-block card while the extra content is only a small header.
+  function blockWrapper(pre) {
+    let box = pre;
+    const preLen = (pre.textContent || '').length;
+    for (let i = 0; i < 3; i++) {
+      const p = box.parentElement;
+      if (!p || p.children.length > 3) break;
+      const extra = (p.textContent || '').length - preLen;
+      if (extra > 40 || /message|mes_text|prose/i.test(p.className || '')) break;
+      box = p;
+    }
+    return box;
   }
 
   function scan(root) {
@@ -189,6 +206,7 @@ export function setup(ctx) {
     frames.forEach((f) => f.remove());
     frames.clear();
     srcs.clear();
-    doc.querySelectorAll('pre[data-jsx-runner]').forEach((pre) => { pre.style.display = ''; delete pre.dataset.jsxRunner; delete pre.dataset.jsxId; });
+    doc.querySelectorAll('pre[data-jsx-runner]').forEach((pre) => { delete pre.dataset.jsxRunner; delete pre.dataset.jsxId; });
+    doc.querySelectorAll('[data-jsx-hidden]').forEach((el) => { el.style.display = ''; delete el.dataset.jsxHidden; });
   };
 }

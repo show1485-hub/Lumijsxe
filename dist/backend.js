@@ -15,7 +15,7 @@ room name|last message|HH:MM|unread count
 #open <room name>
 sender|HH:MM|message
 \`\`\`
-4-6 rooms. Add "#open" logs (4-10 lines each) for the 1-2 most revealing rooms. ${npc}'s own lines use the name "${npc}". Everything must fit the established story and lore; it may hint at hidden feelings or secrets.`;
+4-6 rooms. Give EVERY room its own "#open <room name>" log (3-10 lines each, room name exactly as in #rooms), mixing group chats, family, friends and notices; make 1-2 rooms the most revealing. ${npc}'s own lines use the name "${npc}". Everything must fit the established story and lore; it may hint at hidden feelings or secrets.`;
     }
   },
   {
