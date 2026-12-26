@@ -217,14 +217,25 @@ function App(){
 }
 `;
 
-export const TEMPLATES = {
-  kakao: COMMON + KAKAO,
-  kakaopeek: COMMON + KAKAO_PEEK,
-  boggle: COMMON + BOGGLE_COMMON + BOGGLE,
-  bogglelog: COMMON + BOGGLE_COMMON + BOGGLE_LOG,
+// Bodies without the shared helpers: what a user starts from when copying a built-in.
+export const BUILTIN_BODIES = {
+  kakao: KAKAO,
+  kakaopeek: KAKAO_PEEK,
+  boggle: BOGGLE_COMMON + BOGGLE,
+  bogglelog: BOGGLE_COMMON + BOGGLE_LOG,
+};
+export const TEMPLATES = Object.fromEntries(Object.entries(BUILTIN_BODIES).map(([k, v]) => [k, COMMON + v]));
+
+export const BUILTIN_SAMPLES = {
+  kakao: '#room 민지\n#me 희\n희|21:03|야 뭐해\n민지|21:04|그냥 누워있음ㅋㅋ\n민지|21:04|왜? 심심해?',
+  kakaopeek: '#owner 민지\n#rooms\n희|그냥 누워있음ㅋㅋ|21:04|0\n수아|야 걔한테 말했어?|20:51|5\n#open 희\n희|21:03|야 뭐해\n민지|21:04|그냥 누워있음ㅋㅋ\n#open 수아\n수아|20:50|야 걔한테 말했어?\n민지|20:51|아니ㅠㅠ 아직...',
+  boggle: '#q 고양이 츄르 추천\n츄르 고르는 법|blog.cat|성분표부터 확인하세요\n인기 츄르 순위|news.pet|이번 달 1위는?',
+  bogglelog: '#owner 민지\n02:14|좋아하는 사람한테 고백하는 법\n01:58|선물 추천 3만원\n#open 좋아하는 사람한테 고백하는 법\n고백 성공 팁 10가지|love.blog|진심이 중요해요',
 };
 
-export function buildTemplate(lang, raw) {
-  const t = TEMPLATES[lang];
-  return t ? 'var RAW=' + JSON.stringify(raw) + ';\n' + t : null;
+// custom: { lang: jsxBody } for the active character. A character component with the same tag as a
+// built-in replaces it for that character.
+export function buildTemplate(lang, raw, custom) {
+  const body = (custom && custom[lang]) || BUILTIN_BODIES[lang];
+  return body ? 'var RAW=' + JSON.stringify(raw) + ';\n' + COMMON + body : null;
 }

@@ -97,6 +97,55 @@ function findCommand(text) {
   return null;
 }
 
+// ---- Character components (stored in the bot card: character.extensions[EXT].components) ----
+const EXT = 'jsx_runner_lv';
+const TAG_RE = /^[a-z][a-z0-9_-]{0,30}$/;
+
+function cleanComponents(list) {
+  if (!Array.isArray(list)) return [];
+  return list.slice(0, 50).map((c) => ({
+    id: String((c && c.id) || '').slice(0, 64) || String(Date.now()) + Math.random().toString(36).slice(2, 8),
+    name: String((c && c.name) || '').slice(0, 60),
+    tag: String((c && c.tag) || '').toLowerCase().trim(),
+    command: String((c && c.command) || '').trim().slice(0, 40),
+    instruction: String((c && c.instruction) || '').slice(0, 6000),
+    sample: String((c && c.sample) || '').slice(0, 6000),
+    code: String((c && c.code) || '').slice(0, 60000),
+    enabled: !(c && c.enabled === false),
+  })).filter((c) => TAG_RE.test(c.tag));
+}
+
+async function characterOfChat(api, chatId) {
+  try {
+    const chat = chatId ? await api.chats.get(chatId) : await api.chats.getActive();
+    if (!chat || !chat.character_id) return null;
+    return await api.characters.get(chat.character_id);
+  } catch (e) { return null; }
+}
+const componentsOf = (ch) => cleanComponents(ch && ch.extensions && ch.extensions[EXT] && ch.extensions[EXT].components);
+
+// Custom commands: "!상태 arg" -> OVERRIDE + tag + the component's own format instruction.
+function customDirective(text, comps) {
+  const cmds = comps.filter((c) => c.enabled && c.command && c.command.startsWith('!'))
+    .sort((a, b) => b.command.length - a.command.length);
+  if (!cmds.length) return null;
+  for (const line of String(text).split('\n')) {
+    const l = line.replace(/^[^!:\n]{0,40}:\s*/, '').trim();
+    for (const c of cmds) {
+      if (!l.startsWith(c.command)) continue;
+      const arg = l.slice(c.command.length).trim();
+      const ins = (c.instruction || 'Fill the block with data that fits the current scene.').replace(/\{arg\}/g, arg);
+      return `${OVERRIDE}
+Language tag: ${c.tag}. Reply as:
+\`\`\`${c.tag}
+...
+\`\`\`
+${arg ? `Command argument: "${arg}"\n` : ''}${ins}`;
+    }
+  }
+  return null;
+}
+
 export function start(api) {
   if (!api || !api.registerInterceptor) return () => {};
   const log = (m) => { try { api.log && api.log.info && api.log.info('[JSX 러너] ' + m); } catch (_) {} };
@@ -108,18 +157,21 @@ export function start(api) {
         // Find the newest user turn that holds a command. Stored chat turns first; some presets wrap
         // history differently, so fall back to any user-role message near the end.
         let directive = null;
-        const tryAt = (pred) => {
+        const tryAt = (pred, find) => {
           for (let i = messages.length - 1, n = 0; i >= 0 && n < 8; i--) {
             const m = messages[i];
             if (!m || m.role !== 'user' || !pred(m)) continue;
             n++;
-            const d = findCommand(textOf(m.content));
+            const d = find(textOf(m.content));
             if (d) return d;
             if (m.__isChatHistory) return null; // newest stored user turn has no command: stop
           }
           return null;
         };
-        directive = tryAt((m) => !!m.__isChatHistory) || tryAt(() => true);
+        let comps = [];
+        try { comps = componentsOf(await characterOfChat(api, context && context.chatId)); } catch (_) {}
+        const find = (t) => customDirective(t, comps) || findCommand(t);
+        directive = tryAt((m) => !!m.__isChatHistory, find) || tryAt(() => true, find);
         if (!directive) return messages;
         // Drop a trailing assistant prefill (it would force the usual format), then put the
         // directive as the very last message so it is the last thing the model reads.
@@ -133,6 +185,22 @@ export function start(api) {
   } catch (e) {
     try { api.log && api.log.error && api.log.error('[JSX 러너] interceptor 등록 실패: ' + e); } catch (_) {}
   }
+  // Frontend <-> backend: load / save the active character's components.
+  try {
+    api.onFrontendMessage && api.onFrontendMessage(async (payload, userId) => {
+      if (!payload || typeof payload.type !== 'string' || !payload.type.startsWith('comp:')) return;
+      const reply = (data) => { try { api.sendToFrontend(Object.assign({ type: 'comp:state', requestId: payload.requestId }, data), userId); } catch (_) {} };
+      try {
+        let ch = payload.characterId ? await api.characters.get(payload.characterId) : await characterOfChat(api, payload.chatId);
+        if (!ch) return reply({ character: null, components: [] });
+        if (payload.type === 'comp:save') {
+          const ext = Object.assign({}, (ch.extensions && ch.extensions[EXT]) || {}, { components: cleanComponents(payload.components) });
+          ch = await api.characters.update(ch.id, { extensions: { [EXT]: ext } });
+        }
+        reply({ character: { id: ch.id, name: ch.name }, components: componentsOf(ch) });
+      } catch (e) { reply({ error: String((e && e.message) || e) }); }
+    });
+  } catch (_) {}
   return () => {};
 }
 

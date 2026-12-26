@@ -88,6 +88,56 @@ function findCommand(text) {
   }
   return null;
 }
+var EXT = "jsx_runner_lv";
+var TAG_RE = /^[a-z][a-z0-9_-]{0,30}$/;
+function cleanComponents(list) {
+  if (!Array.isArray(list))
+    return [];
+  return list.slice(0, 50).map((c) => ({
+    id: String(c && c.id || "").slice(0, 64) || String(Date.now()) + Math.random().toString(36).slice(2, 8),
+    name: String(c && c.name || "").slice(0, 60),
+    tag: String(c && c.tag || "").toLowerCase().trim(),
+    command: String(c && c.command || "").trim().slice(0, 40),
+    instruction: String(c && c.instruction || "").slice(0, 6000),
+    sample: String(c && c.sample || "").slice(0, 6000),
+    code: String(c && c.code || "").slice(0, 60000),
+    enabled: !(c && c.enabled === false)
+  })).filter((c) => TAG_RE.test(c.tag));
+}
+async function characterOfChat(api, chatId) {
+  try {
+    const chat = chatId ? await api.chats.get(chatId) : await api.chats.getActive();
+    if (!chat || !chat.character_id)
+      return null;
+    return await api.characters.get(chat.character_id);
+  } catch (e) {
+    return null;
+  }
+}
+var componentsOf = (ch) => cleanComponents(ch && ch.extensions && ch.extensions[EXT] && ch.extensions[EXT].components);
+function customDirective(text, comps) {
+  const cmds = comps.filter((c) => c.enabled && c.command && c.command.startsWith("!")).sort((a, b) => b.command.length - a.command.length);
+  if (!cmds.length)
+    return null;
+  for (const line of String(text).split(`
+`)) {
+    const l = line.replace(/^[^!:\n]{0,40}:\s*/, "").trim();
+    for (const c of cmds) {
+      if (!l.startsWith(c.command))
+        continue;
+      const arg = l.slice(c.command.length).trim();
+      const ins = (c.instruction || "Fill the block with data that fits the current scene.").replace(/\{arg\}/g, arg);
+      return `${OVERRIDE}
+Language tag: ${c.tag}. Reply as:
+\`\`\`${c.tag}
+...
+\`\`\`
+${arg ? `Command argument: "${arg}"
+` : ""}${ins}`;
+    }
+  }
+  return null;
+}
 function start(api) {
   if (!api || !api.registerInterceptor)
     return () => {};
@@ -103,13 +153,13 @@ function start(api) {
         if (type === "impersonate" || type === "quiet" || type === "continue")
           return messages;
         let directive = null;
-        const tryAt = (pred) => {
+        const tryAt = (pred, find) => {
           for (let i = messages.length - 1, n = 0;i >= 0 && n < 8; i--) {
             const m = messages[i];
             if (!m || m.role !== "user" || !pred(m))
               continue;
             n++;
-            const d = findCommand(textOf(m.content));
+            const d = find(textOf(m.content));
             if (d)
               return d;
             if (m.__isChatHistory)
@@ -117,7 +167,12 @@ function start(api) {
           }
           return null;
         };
-        directive = tryAt((m) => !!m.__isChatHistory) || tryAt(() => true);
+        let comps = [];
+        try {
+          comps = componentsOf(await characterOfChat(api, context && context.chatId));
+        } catch (_) {}
+        const find = (t) => customDirective(t, comps) || findCommand(t);
+        directive = tryAt((m) => !!m.__isChatHistory, find) || tryAt(() => true, find);
         if (!directive)
           return messages;
         const out = messages.slice();
@@ -135,6 +190,29 @@ function start(api) {
       api.log && api.log.error && api.log.error("[JSX \uB7EC\uB108] interceptor \uB4F1\uB85D \uC2E4\uD328: " + e);
     } catch (_) {}
   }
+  try {
+    api.onFrontendMessage && api.onFrontendMessage(async (payload, userId) => {
+      if (!payload || typeof payload.type !== "string" || !payload.type.startsWith("comp:"))
+        return;
+      const reply = (data) => {
+        try {
+          api.sendToFrontend(Object.assign({ type: "comp:state", requestId: payload.requestId }, data), userId);
+        } catch (_) {}
+      };
+      try {
+        let ch = payload.characterId ? await api.characters.get(payload.characterId) : await characterOfChat(api, payload.chatId);
+        if (!ch)
+          return reply({ character: null, components: [] });
+        if (payload.type === "comp:save") {
+          const ext = Object.assign({}, ch.extensions && ch.extensions[EXT] || {}, { components: cleanComponents(payload.components) });
+          ch = await api.characters.update(ch.id, { extensions: { [EXT]: ext } });
+        }
+        reply({ character: { id: ch.id, name: ch.name }, components: componentsOf(ch) });
+      } catch (e) {
+        reply({ error: String(e && e.message || e) });
+      }
+    });
+  } catch (_) {}
   return () => {};
 }
 if (typeof spindle !== "undefined")
