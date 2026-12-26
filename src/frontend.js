@@ -13,6 +13,8 @@ export function setup(ctx) {
   const frames = new Map(); // id -> iframe, for postMessage height routing
   const srcs = new Map(); // id -> last rendered source
   let custom = {}; // tag -> JSX body, from the active character's components
+  let avatars = []; // [{ name, src(data URL) }] persona + character images for templates
+  const avatarCache = new Map(); // url -> data URL
   const known = (t) => !!(TEMPLATES[t] || custom[t]);
 
   // Build the iframe document. User JSX should define `function App() { return <...> }`.
@@ -87,7 +89,8 @@ export function setup(ctx) {
   // Template blocks (```kakao etc.) carry data only; wrap them with the built-in JSX template.
   function sourceFor(codeEl) {
     const raw = codeEl.textContent || '';
-    return buildTemplate(detectLang(codeEl), raw, custom) || raw;
+    const t = buildTemplate(detectLang(codeEl), raw, custom);
+    return t ? 'var AVATARS=' + JSON.stringify(avatars).replace(/</g, '\\u003c') + ';\n' + t : raw;
   }
 
   function mount(codeEl) {
@@ -111,20 +114,36 @@ export function setup(ctx) {
     box.style.display = 'none';
     box.dataset.jsxHidden = '1';
     box.insertAdjacentElement('afterend', iframe);
+    iframe.addEventListener('load', () => view.setTimeout(() => unclamp(iframe), 400));
   }
 
   // Climb from <pre> to the host's code-block card while the extra content is only a small header.
+  // Climb from <pre> to the host's whole code-block card (label, copy button, scroll box, frame)
+  // while everything above the code is only a small header. Stops at the message body.
   function blockWrapper(pre) {
     let box = pre;
     const preLen = (pre.textContent || '').length;
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 6; i++) {
       const p = box.parentElement;
-      if (!p || p.children.length > 3) break;
+      if (!p || p === doc.body) break;
+      if (/message|mes_text|prose|markdown|content/i.test(String(p.className || '')) && i > 0) break;
       const extra = (p.textContent || '').length - preLen;
-      if (extra > 40 || /message|mes_text|prose/i.test(p.className || '')) break;
+      if (extra > 40) break;
+      if (p.querySelectorAll('pre').length > 1 || p.querySelector('iframe[data-jsx-id]')) break;
       box = p;
     }
     return box;
+  }
+  // Some layouts (desktop web) clamp code blocks with max-height / overflow. Undo that on the
+  // iframe's own ancestors so the full 560px UI shows.
+  function unclamp(iframe) {
+    let el = iframe.parentElement;
+    for (let i = 0; el && i < 6 && el !== doc.body; i++, el = el.parentElement) {
+      let cs; try { cs = view.getComputedStyle(el); } catch { break; }
+      if (cs.maxHeight && cs.maxHeight !== 'none') el.style.maxHeight = 'none';
+      if (/(hidden|auto|scroll|clip)/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 2) el.style.overflowY = 'visible';
+      if (cs.height && cs.height.endsWith('px') && el.style.height === '' && el.scrollHeight > el.clientHeight + 2) el.style.height = 'auto';
+    }
   }
 
   function scan(root) {
@@ -189,7 +208,7 @@ export function setup(ctx) {
     if (d.__jsxReq === 1) { handleReq(e, d); return; }
     if (d.__jsxRunner !== 1) return;
     for (const iframe of frames.values()) {
-      if (iframe.contentWindow === e.source && d.h) { iframe.style.height = Math.min(d.h, 4000) + 'px'; break; }
+      if (iframe.contentWindow === e.source && d.h) { iframe.style.height = Math.min(d.h, 4000) + 'px'; unclamp(iframe); break; }
     }
   };
   view.addEventListener('message', onMsg);
@@ -210,12 +229,42 @@ export function setup(ctx) {
       for (const c of (p.components || [])) if (c.enabled !== false && c.tag && c.code) m[c.tag] = c.code;
       custom = m;
       scan();
+      loadAvatars(p.avatars || []);
     }));
     if (ctx.events && ctx.events.on) {
       compUnsubs.push(ctx.events.on('CHAT_SWITCHED', () => loadComps()));
       compUnsubs.push(ctx.events.on('CHAT_CHANGED', () => loadComps()));
     }
   } catch { /* optional */ }
+  // Fetch avatar images with the page's own session and shrink them to small data URLs:
+  // the sandboxed iframe cannot load authenticated image URLs itself.
+  async function toDataUrl(url) {
+    if (avatarCache.has(url)) return avatarCache.get(url);
+    let out = '';
+    try {
+      const res = await view.fetch(url, { credentials: 'include' });
+      if (res.ok) {
+        const blob = await res.blob();
+        const bmp = await view.createImageBitmap(blob);
+        const S = 96, c = doc.createElement('canvas');
+        c.width = S; c.height = S;
+        const g = c.getContext('2d');
+        const r = Math.max(S / bmp.width, S / bmp.height), w = bmp.width * r, h = bmp.height * r;
+        g.drawImage(bmp, (S - w) / 2, (S - h) / 3, w, h); // bias toward the top: faces
+        out = c.toDataURL('image/jpeg', 0.85);
+      }
+    } catch { out = ''; }
+    avatarCache.set(url, out);
+    return out;
+  }
+  async function loadAvatars(list) {
+    const next = [];
+    for (const a of list) { if (!a || !a.url) continue; const src = await toDataUrl(a.url); if (src) next.push({ name: a.name, src }); }
+    if (JSON.stringify(next) === JSON.stringify(avatars)) return;
+    avatars = next;
+    scan();
+  }
+
   loadComps();
   // Pick up edits made in 엔키폼 without reopening the chat.
   const compTimer = view.setInterval(() => { if (!doc.hidden) loadComps(); }, 20000);

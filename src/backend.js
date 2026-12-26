@@ -45,13 +45,20 @@ result title|site|snippet
       const msg = arg.slice(npc.length).trim();
       const who = npc || '<name of the NPC currently in the scene>';
       return `${OVERRIDE}
-The user's character and ${who} exchange KakaoTalk messages instead of talking in person. Language tag: kakao. Format:
+Show the user's character's own phone: the KakaoTalk chat list, where the room with ${who} holds a new exchange. Language tag: kakao. Format:
 \`\`\`kakao
-#room ${who}
 #me <the user's character name>
+#room ${who}
+#rooms
+room name|last message|HH:MM|unread count
+#open <room name>
 sender|HH:MM|message
 \`\`\`
-${msg ? `The first line is the user's character's message, exactly: "${msg}". ` : ''}Then ${who} replies in character, 1-6 lines (emoji, typos, short bursts, or leaving it on read are all fine). Never invent more lines for the user's character. Use names exactly as written in #room and #me.`;
+- #rooms: the ${who} room first, then 2-4 other rooms that fit the world (group chats, notices, other NPCs).
+- Give EVERY room its own "#open <room name>" log (room name exactly as in #rooms).
+- ${who} room: ${msg ? `the first line is the user's character's message, exactly: "${msg}". Then ` : ''}${who} replies in character, 1-6 lines (emoji, typos, short bursts, or leaving it on read are fine).
+- Never invent lines for the user's character beyond ${msg ? 'that one message' : 'nothing'}; other rooms contain only messages from others.
+- Use the names exactly as in #me and #room.`;
     },
   },
   {
@@ -146,8 +153,28 @@ ${arg ? `Command argument: "${arg}"\n` : ''}${ins}`;
   return null;
 }
 
+// Persona + character avatar URLs (authenticated relative URLs; the frontend fetches them).
+let apiRef = null;
+async function imageUrl(id) {
+  try { const im = id && apiRef.images ? await apiRef.images.get(id, { specificity: 'sm' }) : null; return (im && im.url) || ''; } catch (e) { return ''; }
+}
+async function avatarsFor(ch) {
+  const out = [];
+  try {
+    const url = ch.avatar_url || (await imageUrl(ch.image_id));
+    if (url) out.push({ name: ch.name, url });
+  } catch (_) {}
+  try {
+    const p = apiRef.personas ? await apiRef.personas.getActive() : null;
+    const url = p && (await imageUrl(p.image_id));
+    if (p && url) out.push({ name: p.name, url });
+  } catch (_) {}
+  return out;
+}
+
 export function start(api) {
   if (!api || !api.registerInterceptor) return () => {};
+  apiRef = api;
   const log = (m) => { try { api.log && api.log.info && api.log.info('[JSX 러너] ' + m); } catch (_) {} };
   try {
     api.registerInterceptor(async (messages, context) => {
@@ -193,7 +220,7 @@ export function start(api) {
       try {
         const ch = payload.characterId ? await api.characters.get(payload.characterId) : await characterOfChat(api, payload.chatId);
         if (!ch) return reply({ character: null, components: [] });
-        reply({ character: { id: ch.id, name: ch.name }, components: componentsOf(ch) });
+        reply({ character: { id: ch.id, name: ch.name }, components: componentsOf(ch), avatars: await avatarsFor(ch) });
       } catch (e) { reply({ error: String((e && e.message) || e) }); }
     });
   } catch (_) {}

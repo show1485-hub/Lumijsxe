@@ -27,10 +27,23 @@ var D = parse(RAW);
 var H = 560;
 var PALETTE=['#f4a6a6','#a6c8f4','#b9e3a1','#f4d6a6','#cdb4f4','#a6f0e6','#f4b4dd'];
 function hue(s){ var h=0; s=String(s||''); for(var i=0;i<s.length;i++) h=(h*31+s.charCodeAt(i))|0; return PALETTE[Math.abs(h)%PALETTE.length]; }
+// AVATARS (optional, injected by the runner): [{ name, src }] — persona / character images.
+if (typeof AVATARS === 'undefined') var AVATARS = [];
+function normName(n){ return String(n||'').replace(/\s*[\(（][^\)）]*[\)）]\s*/g,'').trim().toLowerCase(); }
+function avatarSrc(name){
+  var n=normName(name); if(!n) return '';
+  for(var i=0;i<AVATARS.length;i++){
+    var a=AVATARS[i], k=normName(a.name);
+    if(!k||!a.src) continue;
+    if(n===k || (n.length>=2 && (k.indexOf(n)===0 || n.indexOf(k)===0))) return a.src;
+  }
+  return '';
+}
 function Avatar(props){
-  var n=String(props.name||'?');
-  return <div style={{width:props.size||34,height:props.size||34,borderRadius:'40%',background:hue(n),flexShrink:0,
-    display:'flex',alignItems:'center',justifyContent:'center',fontWeight:700,fontSize:(props.size||34)*0.42,color:'#3a3a3a'}}>{n.charAt(0)}</div>;
+  var n=String(props.name||'?'), sz=props.size||34, src=avatarSrc(n);
+  if(src) return <img src={src} alt="" style={{width:sz,height:sz,borderRadius:'40%',objectFit:'cover',flexShrink:0,display:'block',background:'#ddd'}}/>;
+  return <div style={{width:sz,height:sz,borderRadius:'40%',background:hue(n),flexShrink:0,
+    display:'flex',alignItems:'center',justifyContent:'center',fontWeight:700,fontSize:sz*0.42,color:'#3a3a3a'}}>{n.charAt(0)}</div>;
 }
 function Phone(props){
   return <div style={{maxWidth:380,height:H,margin:'0 auto',borderRadius:18,overflow:'hidden',display:'flex',flexDirection:'column',
@@ -45,7 +58,7 @@ function Scroll(props){
 // Messenger-style bubbles: squircle avatar + name on the first message of a group, tail on the
 // first bubble, time only on the last bubble of a same-sender/same-minute run.
 function Bubbles(props){
-  var me=props.me, rows=props.rows, out=[];
+  var me=props.me, rows=props.rows, out=[], myImg=!!avatarSrc(me);
   rows.forEach(function(p,i){
     var name=p[0]||'', time=p[1]||'', text=rest(p,2);
     var prev=rows[i-1], next=rows[i+1];
@@ -62,7 +75,12 @@ function Bubbles(props){
       whiteSpace:'pre-wrap', wordBreak:'break-word'}}>{tail}{text}</div>;
     var t = showTime ? <div style={{fontSize:9.5,color:'#55606b',alignSelf:'flex-end',margin:'0 5px',whiteSpace:'nowrap',flexShrink:0}}>{time}</div> : null;
     out.push(mine
-      ? <div key={i} style={{display:'flex',justifyContent:'flex-end',alignItems:'flex-end',marginTop:first?12:4,paddingLeft:56}}>{t}{bubble}</div>
+      ? (myImg
+        ? <div key={i} style={{display:'flex',gap:8,justifyContent:'flex-end',marginTop:first?12:4,paddingLeft:56}}>
+            <div style={{display:'flex',alignItems:'flex-end',minWidth:0}}>{t}{bubble}</div>
+            <div style={{width:38,flexShrink:0}}>{first?<Avatar name={name} size={38}/>:null}</div>
+          </div>
+        : <div key={i} style={{display:'flex',justifyContent:'flex-end',alignItems:'flex-end',marginTop:first?12:4,paddingLeft:56}}>{t}{bubble}</div>)
       : <div key={i} style={{display:'flex',gap:8,marginTop:first?12:4,paddingRight:56}}>
           <div style={{width:38,flexShrink:0}}>{first?<Avatar name={name} size={38}/>:null}</div>
           <div style={{minWidth:0,flex:1}}>
@@ -97,26 +115,20 @@ function Room(props){
 }
 `;
 
-const KAKAO = `
-function App(){
-  var m=D.meta;
-  return <Room title={m.room||'채팅'} date={m.date}><Bubbles rows={D.secs[0].rows} me={m.me}/></Room>;
-}
-`;
-
-const KAKAO_PEEK = `
-function App(){
-  var m=D.meta, owner=m.owner||'???';
+// List -> room messenger shared by !카톡 (own phone) and !훔쳐보기 카톡 (someone else's phone).
+const MESSENGER = `
+function Messenger(props){
+  var m=D.meta, owner=props.owner, spy=props.spy;
   var list=(D.secs.filter(function(s){return s.name==='rooms';})[0]||{rows:[]}).rows;
   var opens={}; D.secs.forEach(function(s){ if(s.name==='open') opens[s.arg]=s.rows; });
   var st=React.useState(null), sel=st[0], setSel=st[1];
-  var top = <div style={{background:'#1f1f1f',color:'#fff',fontSize:11,padding:'6px 12px',display:'flex',justifyContent:'space-between',flexShrink:0}}>
-    <span>🔓 {owner}의 휴대폰</span><span style={{color:'#fca5a5'}}>● 몰래 보는 중</span></div>;
+  var top = spy ? <div style={{background:'#1f1f1f',color:'#fff',fontSize:11,padding:'6px 12px',display:'flex',justifyContent:'space-between',flexShrink:0}}>
+    <span>🔓 {owner}의 휴대폰</span><span style={{color:'#fca5a5'}}>● 몰래 보는 중</span></div> : null;
   if(sel!==null){
     var rows=opens[sel]||[];
     return <Room top={top} title={sel} onBack={function(){setSel(null);}}>
       {rows.length? <Bubbles rows={rows} me={owner}/> :
-        <div style={{textAlign:'center',color:'#55606b',fontSize:12,padding:'40px 0'}}>대화 내용이 지워져 있어요…</div>}
+        <div style={{textAlign:'center',color:'#55606b',fontSize:12,padding:'40px 0'}}>{spy?'대화 내용이 지워져 있어요…':'이전 대화가 없어요'}</div>}
     </Room>;
   }
   var tabs=[['👤',0],['💬',1],['◎',0],['🛍',0],['⋯',0]];
@@ -128,7 +140,8 @@ function App(){
     <Scroll style={{background:'#fff'}}>
       {list.map(function(p,i){
         var room=p[0]||'', last=p[1]||'', time=p[2]||'', unread=p[3]||'';
-        return <div key={i} onClick={function(){setSel(room);}} style={{display:'flex',gap:12,alignItems:'center',padding:'8px 16px',cursor:'pointer'}}>
+        var hot = !spy && m.room && normName(room)===normName(m.room);
+        return <div key={i} onClick={function(){setSel(room);}} style={{display:'flex',gap:12,alignItems:'center',padding:'8px 16px',cursor:'pointer',background:hot?'#fffbe6':'transparent'}}>
           <Avatar name={room} size={46}/>
           <div style={{flex:1,minWidth:0}}>
             <div style={{fontSize:14,fontWeight:700,color:'#111',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{room}</div>
@@ -146,6 +159,20 @@ function App(){
     </div>
   </Phone>;
 }
+`;
+
+const KAKAO = MESSENGER + `
+function App(){
+  var m=D.meta;
+  var hasList=D.secs.some(function(s){return s.name==='rooms';});
+  // Old format (#room + lines only) opens the room directly.
+  if(!hasList) return <Room title={m.room||'채팅'} date={m.date}><Bubbles rows={D.secs[0].rows} me={m.me}/></Room>;
+  return <Messenger owner={m.me||''} spy={false}/>;
+}
+`;
+
+const KAKAO_PEEK = MESSENGER + `
+function App(){ return <Messenger owner={D.meta.owner||'???'} spy={true}/>; }
 `;
 
 const BOGGLE_COMMON = `
@@ -227,7 +254,7 @@ export const BUILTIN_BODIES = {
 export const TEMPLATES = Object.fromEntries(Object.entries(BUILTIN_BODIES).map(([k, v]) => [k, COMMON + v]));
 
 export const BUILTIN_SAMPLES = {
-  kakao: '#room 민지\n#me 희\n희|21:03|야 뭐해\n민지|21:04|그냥 누워있음ㅋㅋ\n민지|21:04|왜? 심심해?',
+  kakao: '#me 희\n#room 민지\n#rooms\n민지|왜? 심심해?|21:04|2\n동아리 단톡|내일 7시 정모입니다|20:10|12\n#open 민지\n희|21:03|야 뭐해\n민지|21:04|그냥 누워있음ㅋㅋ\n민지|21:04|왜? 심심해?\n#open 동아리 단톡\n회장|20:10|내일 7시 정모입니다',
   kakaopeek: '#owner 민지\n#rooms\n희|그냥 누워있음ㅋㅋ|21:04|0\n수아|야 걔한테 말했어?|20:51|5\n#open 희\n희|21:03|야 뭐해\n민지|21:04|그냥 누워있음ㅋㅋ\n#open 수아\n수아|20:50|야 걔한테 말했어?\n민지|20:51|아니ㅠㅠ 아직...',
   boggle: '#q 고양이 츄르 추천\n츄르 고르는 법|blog.cat|성분표부터 확인하세요\n인기 츄르 순위|news.pet|이번 달 1위는?',
   bogglelog: '#owner 민지\n02:14|좋아하는 사람한테 고백하는 법\n01:58|선물 추천 3만원\n#open 좋아하는 사람한테 고백하는 법\n고백 성공 팁 10가지|love.blog|진심이 중요해요',

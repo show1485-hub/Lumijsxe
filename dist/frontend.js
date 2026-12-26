@@ -21,10 +21,23 @@ var D = parse(RAW);
 var H = 560;
 var PALETTE=['#f4a6a6','#a6c8f4','#b9e3a1','#f4d6a6','#cdb4f4','#a6f0e6','#f4b4dd'];
 function hue(s){ var h=0; s=String(s||''); for(var i=0;i<s.length;i++) h=(h*31+s.charCodeAt(i))|0; return PALETTE[Math.abs(h)%PALETTE.length]; }
+// AVATARS (optional, injected by the runner): [{ name, src }] — persona / character images.
+if (typeof AVATARS === 'undefined') var AVATARS = [];
+function normName(n){ return String(n||'').replace(/s*[(（][^)）]*[)）]s*/g,'').trim().toLowerCase(); }
+function avatarSrc(name){
+  var n=normName(name); if(!n) return '';
+  for(var i=0;i<AVATARS.length;i++){
+    var a=AVATARS[i], k=normName(a.name);
+    if(!k||!a.src) continue;
+    if(n===k || (n.length>=2 && (k.indexOf(n)===0 || n.indexOf(k)===0))) return a.src;
+  }
+  return '';
+}
 function Avatar(props){
-  var n=String(props.name||'?');
-  return <div style={{width:props.size||34,height:props.size||34,borderRadius:'40%',background:hue(n),flexShrink:0,
-    display:'flex',alignItems:'center',justifyContent:'center',fontWeight:700,fontSize:(props.size||34)*0.42,color:'#3a3a3a'}}>{n.charAt(0)}</div>;
+  var n=String(props.name||'?'), sz=props.size||34, src=avatarSrc(n);
+  if(src) return <img src={src} alt="" style={{width:sz,height:sz,borderRadius:'40%',objectFit:'cover',flexShrink:0,display:'block',background:'#ddd'}}/>;
+  return <div style={{width:sz,height:sz,borderRadius:'40%',background:hue(n),flexShrink:0,
+    display:'flex',alignItems:'center',justifyContent:'center',fontWeight:700,fontSize:sz*0.42,color:'#3a3a3a'}}>{n.charAt(0)}</div>;
 }
 function Phone(props){
   return <div style={{maxWidth:380,height:H,margin:'0 auto',borderRadius:18,overflow:'hidden',display:'flex',flexDirection:'column',
@@ -39,7 +52,7 @@ function Scroll(props){
 // Messenger-style bubbles: squircle avatar + name on the first message of a group, tail on the
 // first bubble, time only on the last bubble of a same-sender/same-minute run.
 function Bubbles(props){
-  var me=props.me, rows=props.rows, out=[];
+  var me=props.me, rows=props.rows, out=[], myImg=!!avatarSrc(me);
   rows.forEach(function(p,i){
     var name=p[0]||'', time=p[1]||'', text=rest(p,2);
     var prev=rows[i-1], next=rows[i+1];
@@ -56,7 +69,12 @@ function Bubbles(props){
       whiteSpace:'pre-wrap', wordBreak:'break-word'}}>{tail}{text}</div>;
     var t = showTime ? <div style={{fontSize:9.5,color:'#55606b',alignSelf:'flex-end',margin:'0 5px',whiteSpace:'nowrap',flexShrink:0}}>{time}</div> : null;
     out.push(mine
-      ? <div key={i} style={{display:'flex',justifyContent:'flex-end',alignItems:'flex-end',marginTop:first?12:4,paddingLeft:56}}>{t}{bubble}</div>
+      ? (myImg
+        ? <div key={i} style={{display:'flex',gap:8,justifyContent:'flex-end',marginTop:first?12:4,paddingLeft:56}}>
+            <div style={{display:'flex',alignItems:'flex-end',minWidth:0}}>{t}{bubble}</div>
+            <div style={{width:38,flexShrink:0}}>{first?<Avatar name={name} size={38}/>:null}</div>
+          </div>
+        : <div key={i} style={{display:'flex',justifyContent:'flex-end',alignItems:'flex-end',marginTop:first?12:4,paddingLeft:56}}>{t}{bubble}</div>)
       : <div key={i} style={{display:'flex',gap:8,marginTop:first?12:4,paddingRight:56}}>
           <div style={{width:38,flexShrink:0}}>{first?<Avatar name={name} size={38}/>:null}</div>
           <div style={{minWidth:0,flex:1}}>
@@ -90,25 +108,19 @@ function Room(props){
   </Phone>;
 }
 `;
-var KAKAO = `
-function App(){
-  var m=D.meta;
-  return <Room title={m.room||'채팅'} date={m.date}><Bubbles rows={D.secs[0].rows} me={m.me}/></Room>;
-}
-`;
-var KAKAO_PEEK = `
-function App(){
-  var m=D.meta, owner=m.owner||'???';
+var MESSENGER = `
+function Messenger(props){
+  var m=D.meta, owner=props.owner, spy=props.spy;
   var list=(D.secs.filter(function(s){return s.name==='rooms';})[0]||{rows:[]}).rows;
   var opens={}; D.secs.forEach(function(s){ if(s.name==='open') opens[s.arg]=s.rows; });
   var st=React.useState(null), sel=st[0], setSel=st[1];
-  var top = <div style={{background:'#1f1f1f',color:'#fff',fontSize:11,padding:'6px 12px',display:'flex',justifyContent:'space-between',flexShrink:0}}>
-    <span>\uD83D\uDD13 {owner}의 휴대폰</span><span style={{color:'#fca5a5'}}>● 몰래 보는 중</span></div>;
+  var top = spy ? <div style={{background:'#1f1f1f',color:'#fff',fontSize:11,padding:'6px 12px',display:'flex',justifyContent:'space-between',flexShrink:0}}>
+    <span>\uD83D\uDD13 {owner}의 휴대폰</span><span style={{color:'#fca5a5'}}>● 몰래 보는 중</span></div> : null;
   if(sel!==null){
     var rows=opens[sel]||[];
     return <Room top={top} title={sel} onBack={function(){setSel(null);}}>
       {rows.length? <Bubbles rows={rows} me={owner}/> :
-        <div style={{textAlign:'center',color:'#55606b',fontSize:12,padding:'40px 0'}}>대화 내용이 지워져 있어요…</div>}
+        <div style={{textAlign:'center',color:'#55606b',fontSize:12,padding:'40px 0'}}>{spy?'대화 내용이 지워져 있어요…':'이전 대화가 없어요'}</div>}
     </Room>;
   }
   var tabs=[['\uD83D\uDC64',0],['\uD83D\uDCAC',1],['◎',0],['\uD83D\uDECD',0],['⋯',0]];
@@ -120,7 +132,8 @@ function App(){
     <Scroll style={{background:'#fff'}}>
       {list.map(function(p,i){
         var room=p[0]||'', last=p[1]||'', time=p[2]||'', unread=p[3]||'';
-        return <div key={i} onClick={function(){setSel(room);}} style={{display:'flex',gap:12,alignItems:'center',padding:'8px 16px',cursor:'pointer'}}>
+        var hot = !spy && m.room && normName(room)===normName(m.room);
+        return <div key={i} onClick={function(){setSel(room);}} style={{display:'flex',gap:12,alignItems:'center',padding:'8px 16px',cursor:'pointer',background:hot?'#fffbe6':'transparent'}}>
           <Avatar name={room} size={46}/>
           <div style={{flex:1,minWidth:0}}>
             <div style={{fontSize:14,fontWeight:700,color:'#111',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{room}</div>
@@ -138,6 +151,18 @@ function App(){
     </div>
   </Phone>;
 }
+`;
+var KAKAO = MESSENGER + `
+function App(){
+  var m=D.meta;
+  var hasList=D.secs.some(function(s){return s.name==='rooms';});
+  // Old format (#room + lines only) opens the room directly.
+  if(!hasList) return <Room title={m.room||'채팅'} date={m.date}><Bubbles rows={D.secs[0].rows} me={m.me}/></Room>;
+  return <Messenger owner={m.me||''} spy={false}/>;
+}
+`;
+var KAKAO_PEEK = MESSENGER + `
+function App(){ return <Messenger owner={D.meta.owner||'???'} spy={true}/>; }
 `;
 var BOGGLE_COMMON = `
 function Logo(){
@@ -226,6 +251,8 @@ function setup(ctx) {
   const frames = new Map;
   const srcs = new Map;
   let custom = {};
+  let avatars = [];
+  const avatarCache = new Map;
   const known = (t) => !!(TEMPLATES[t] || custom[t]);
   function buildSrcdoc(code) {
     const safe = JSON.stringify(code).replace(/</g, "\\u003c");
@@ -299,7 +326,9 @@ function setup(ctx) {
   }
   function sourceFor(codeEl) {
     const raw = codeEl.textContent || "";
-    return buildTemplate(detectLang(codeEl), raw, custom) || raw;
+    const t = buildTemplate(detectLang(codeEl), raw, custom);
+    return t ? "var AVATARS=" + JSON.stringify(avatars).replace(/</g, "\\u003c") + `;
+` + t : raw;
   }
   function mount(codeEl) {
     const pre = codeEl.closest("pre") || codeEl.parentElement;
@@ -322,20 +351,42 @@ function setup(ctx) {
     box.style.display = "none";
     box.dataset.jsxHidden = "1";
     box.insertAdjacentElement("afterend", iframe);
+    iframe.addEventListener("load", () => view.setTimeout(() => unclamp(iframe), 400));
   }
   function blockWrapper(pre) {
     let box = pre;
     const preLen = (pre.textContent || "").length;
-    for (let i = 0;i < 3; i++) {
+    for (let i = 0;i < 6; i++) {
       const p = box.parentElement;
-      if (!p || p.children.length > 3)
+      if (!p || p === doc.body)
+        break;
+      if (/message|mes_text|prose|markdown|content/i.test(String(p.className || "")) && i > 0)
         break;
       const extra = (p.textContent || "").length - preLen;
-      if (extra > 40 || /message|mes_text|prose/i.test(p.className || ""))
+      if (extra > 40)
+        break;
+      if (p.querySelectorAll("pre").length > 1 || p.querySelector("iframe[data-jsx-id]"))
         break;
       box = p;
     }
     return box;
+  }
+  function unclamp(iframe) {
+    let el = iframe.parentElement;
+    for (let i = 0;el && i < 6 && el !== doc.body; i++, el = el.parentElement) {
+      let cs;
+      try {
+        cs = view.getComputedStyle(el);
+      } catch {
+        break;
+      }
+      if (cs.maxHeight && cs.maxHeight !== "none")
+        el.style.maxHeight = "none";
+      if (/(hidden|auto|scroll|clip)/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 2)
+        el.style.overflowY = "visible";
+      if (cs.height && cs.height.endsWith("px") && el.style.height === "" && el.scrollHeight > el.clientHeight + 2)
+        el.style.height = "auto";
+    }
   }
   function scan(root) {
     const scope = root && root.querySelectorAll ? root : doc;
@@ -471,6 +522,7 @@ function setup(ctx) {
     for (const iframe of frames.values()) {
       if (iframe.contentWindow === e.source && d.h) {
         iframe.style.height = Math.min(d.h, 4000) + "px";
+        unclamp(iframe);
         break;
       }
     }
@@ -495,12 +547,50 @@ function setup(ctx) {
             m[c.tag] = c.code;
         custom = m;
         scan();
+        loadAvatars(p.avatars || []);
       }));
     if (ctx.events && ctx.events.on) {
       compUnsubs.push(ctx.events.on("CHAT_SWITCHED", () => loadComps()));
       compUnsubs.push(ctx.events.on("CHAT_CHANGED", () => loadComps()));
     }
   } catch {}
+  async function toDataUrl(url) {
+    if (avatarCache.has(url))
+      return avatarCache.get(url);
+    let out = "";
+    try {
+      const res = await view.fetch(url, { credentials: "include" });
+      if (res.ok) {
+        const blob = await res.blob();
+        const bmp = await view.createImageBitmap(blob);
+        const S = 96, c = doc.createElement("canvas");
+        c.width = S;
+        c.height = S;
+        const g = c.getContext("2d");
+        const r = Math.max(S / bmp.width, S / bmp.height), w = bmp.width * r, h = bmp.height * r;
+        g.drawImage(bmp, (S - w) / 2, (S - h) / 3, w, h);
+        out = c.toDataURL("image/jpeg", 0.85);
+      }
+    } catch {
+      out = "";
+    }
+    avatarCache.set(url, out);
+    return out;
+  }
+  async function loadAvatars(list) {
+    const next = [];
+    for (const a of list) {
+      if (!a || !a.url)
+        continue;
+      const src = await toDataUrl(a.url);
+      if (src)
+        next.push({ name: a.name, src });
+    }
+    if (JSON.stringify(next) === JSON.stringify(avatars))
+      return;
+    avatars = next;
+    scan();
+  }
   loadComps();
   const compTimer = view.setInterval(() => {
     if (!doc.hidden)

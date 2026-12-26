@@ -1,5 +1,5 @@
 {
-  "version": "0.7.1-poc",
+  "version": "0.8.0-poc",
   "name": "JSX 러너 (POC)",
   "identifier": "jsx_runner_lv",
   "author": "show1485-hub",
@@ -10,6 +10,8 @@
   "permissions": [
     "characters",
     "chats",
-    "interceptor"
+    "images",
+    "interceptor",
+    "personas"
   ]
 }
