@@ -254,11 +254,19 @@ function setup(ctx) {
   let avatars = [];
   const avatarCache = new Map;
   const known = (t) => !!(TEMPLATES[t] || custom[t]);
+  function hostScheme() {
+    try {
+      const v = view.getComputedStyle(doc.documentElement).colorScheme || "";
+      return /dark/.test(v) && !/light/.test(v) ? "dark" : /light/.test(v) ? "light" : "normal";
+    } catch {
+      return "normal";
+    }
+  }
   function buildSrcdoc(code) {
     const safe = JSON.stringify(code).replace(/</g, "\\u003c");
     return [
       '<!doctype html><html><head><meta charset="utf-8">',
-      "<style>html,body{margin:0;background:transparent;color-scheme:dark;color:#e8e6f0;",
+      "<style>html,body{margin:0;background:transparent;color-scheme:" + hostScheme() + ";color:#e8e6f0;",
       "font:14px/1.5 system-ui,-apple-system,sans-serif}#s{padding:6px 8px;",
       "font:11px/1.4 ui-monospace,monospace;color:#9aa;white-space:pre-wrap}</style></head><body>",
       '<div id="root"></div><div id="s">⏳ iframe 부팅…</div>',
@@ -340,6 +348,10 @@ function setup(ctx) {
     iframe.setAttribute("sandbox", "allow-scripts");
     iframe.setAttribute("scrolling", "no");
     iframe.style.cssText = "width:100%;border:0;background:transparent;min-height:40px;display:block;margin:6px 0";
+    iframe.style.setProperty("max-height", "none", "important");
+    iframe.style.setProperty("border", "0", "important");
+    iframe.style.setProperty("border-radius", "0", "important");
+    iframe.style.colorScheme = hostScheme();
     iframe.setAttribute("allowtransparency", "true");
     iframe.dataset.jsxId = id;
     const src = sourceFor(codeEl);
