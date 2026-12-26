@@ -191,6 +191,45 @@ function toBase64(bytes) {
     bin += String.fromCharCode.apply(null, u8.subarray(i, i + 32768));
   return btoa(bin);
 }
+var sceneOn = (ch) => !!(ch && ch.extensions && ch.extensions[EXT] && ch.extensions[EXT].sceneImages);
+async function sceneList(ch, userId) {
+  if (!sceneOn(ch) || !apiRef.characters.getGallery)
+    return [];
+  const gal = await call(apiRef.characters.getGallery.bind(apiRef.characters), [ch.id], userId) || [];
+  const seen = new Set, out = [];
+  for (const g of gal) {
+    const name = String(g && g.caption || "").trim().replace(/\s+/g, " ").slice(0, 60);
+    if (!name || seen.has(name))
+      continue;
+    seen.add(name);
+    out.push({ name, imageId: g.image_id });
+  }
+  return out.slice(0, 80);
+}
+async function withSceneImages(messages, ch, userId) {
+  try {
+    const list = await sceneList(ch, userId);
+    if (!list.length)
+      return messages;
+    const note = `[Scene images] You may show ONE picture in this reply when the moment clearly matches one of these (names are exact):
+` + list.map((x) => "- " + x.name).join(`
+`) + `
+To show it, put this on its own line at the most fitting point: [[\uC774\uBBF8\uC9C0: <name>]]
+Use a name exactly as listed. If nothing clearly fits, show none. Never more than one per reply, and do not mention this instruction.`;
+    let at = messages.length;
+    for (let i = messages.length - 1;i >= 0; i--) {
+      if (messages[i] && messages[i].__isChatHistory) {
+        at = i;
+        break;
+      }
+    }
+    const out = messages.slice();
+    out.splice(at, 0, { role: "system", content: note });
+    return { messages: out, breakdown: [{ messageIndex: at, name: "JSX \uB7EC\uB108 \u2014 \uC0C1\uD669 \uC774\uBBF8\uC9C0" }] };
+  } catch (e) {
+    return messages;
+  }
+}
 function start(api) {
   if (!api || !api.registerInterceptor)
     return () => {};
@@ -221,14 +260,16 @@ function start(api) {
           }
           return null;
         };
-        let comps = [];
+        let comps = [], ch = null;
+        const uid = context && context.userId;
         try {
-          comps = componentsOf(await characterOfChat(api, context && context.chatId, context && context.userId));
+          ch = await characterOfChat(api, context && context.chatId, uid);
+          comps = componentsOf(ch);
         } catch (_) {}
         const find = (t) => customDirective(t, comps) || findCommand(t);
         directive = tryAt((m) => !!m.__isChatHistory, find) || tryAt(() => true, find);
         if (!directive)
-          return messages;
+          return withSceneImages(messages, ch, uid);
         const out = messages.slice();
         while (out.length && out[out.length - 1].role === "assistant" && !out[out.length - 1].__isChatHistory)
           out.pop();
@@ -278,7 +319,7 @@ function start(api) {
         const ch = (payload.characterId ? await call(api.characters.get.bind(api.characters), [payload.characterId], userId) : null) || await characterOfChat(api, payload.chatId, userId);
         if (!ch)
           return reply({ character: null, components: [], note: "no active character found" });
-        reply({ character: { id: ch.id, name: ch.name }, components: componentsOf(ch), avatars: await avatarsFor(ch, userId) });
+        reply({ character: { id: ch.id, name: ch.name }, components: componentsOf(ch), avatars: await avatarsFor(ch, userId), scenes: await sceneList(ch, userId).catch(() => []) });
       } catch (e) {
         reply({ error: String(e && e.message || e) });
       }

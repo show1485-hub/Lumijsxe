@@ -14,6 +14,7 @@ export function setup(ctx) {
   const srcs = new Map(); // id -> last rendered source
   let custom = {}; // tag -> JSX body, from the active character's components
   let avatars = []; // [{ name, src(data URL) }] persona + character images for templates
+  let scenes = new Map(); // 상황 이미지: caption -> image id
   const avatarCache = new Map(); // url -> data URL
   const known = (t) => !!(TEMPLATES[t] || custom[t]);
 
@@ -159,7 +160,50 @@ export function setup(ctx) {
     }
   }
 
+  // 상황 이미지: swap "[[이미지: 설명]]" in rendered messages for the gallery picture.
+  const SCENE_RE = /\[\[\s*이미지\s*[:：]\s*([^\]\n]+?)\s*\]\]/g;
+  function swapScenes() {
+    if (!doc.body) return;
+    const walker = doc.createTreeWalker(doc.body, view.NodeFilter.SHOW_TEXT, {
+      acceptNode: (n) => (n.nodeValue && n.nodeValue.indexOf('[[') >= 0 && /이미지/.test(n.nodeValue)
+        && !(n.parentElement && n.parentElement.closest('textarea,input,[contenteditable="true"],pre,code,script,style'))
+        ? view.NodeFilter.FILTER_ACCEPT : view.NodeFilter.FILTER_REJECT),
+    });
+    const hits = [];
+    while (walker.nextNode()) hits.push(walker.currentNode);
+    for (const node of hits) {
+      const text = node.nodeValue; SCENE_RE.lastIndex = 0;
+      if (!SCENE_RE.test(text)) continue;
+      SCENE_RE.lastIndex = 0;
+      const frag = doc.createDocumentFragment();
+      let last = 0, m;
+      while ((m = SCENE_RE.exec(text))) {
+        if (m.index > last) frag.appendChild(doc.createTextNode(text.slice(last, m.index)));
+        const name = m[1].replace(/\s+/g, ' ').trim();
+        const id = scenes.get(name);
+        if (id) {
+          const wrap = doc.createElement('span');
+          wrap.className = 'jsx-scene';
+          wrap.style.cssText = 'display:block;margin:10px 0;text-align:center';
+          const img = doc.createElement('img');
+          img.src = '/api/v1/images/' + encodeURIComponent(id) + '?size=lg';
+          img.alt = name; img.title = name; img.loading = 'lazy';
+          img.style.cssText = 'max-width:100%;max-height:460px;border-radius:12px;cursor:zoom-in;display:inline-block';
+          img.addEventListener('click', () => { try { view.open('/api/v1/images/' + encodeURIComponent(id), '_blank'); } catch { /* ignore */ } });
+          wrap.appendChild(img);
+          frag.appendChild(wrap);
+        } else if (!scenes.size) {
+          frag.appendChild(doc.createTextNode(m[0])); // list not loaded yet: keep the marker for the next pass
+        }
+        last = m.index + m[0].length;
+      }
+      if (last < text.length) frag.appendChild(doc.createTextNode(text.slice(last)));
+      if (node.parentNode) node.parentNode.replaceChild(frag, node);
+    }
+  }
+
   function scan(root) {
+    try { swapScenes(); } catch { /* ignore */ }
     const scope = (root && root.querySelectorAll) ? root : doc;
     scope.querySelectorAll('pre code').forEach((el) => {
       if (!isJsxBlock(el)) return;
@@ -238,6 +282,7 @@ export function setup(ctx) {
   try {
     if (ctx.onBackendMessage) compUnsubs.push(ctx.onBackendMessage((p) => {
       if (!p || p.type !== 'comp:state') return;
+      scenes = new Map((p.scenes || []).map((x) => [String(x.name).replace(/\s+/g, ' ').trim(), x.imageId]));
       try { console.info('[JSX 러너] 캐릭터:', p.character && p.character.name, '· 컴포넌트', (p.components || []).length, '· 프로필', (p.avatars || []).map((a) => a.name), p.error || p.note || ''); } catch { /* ignore */ }
       if (p.error) return;
       const m = {};

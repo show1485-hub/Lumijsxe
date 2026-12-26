@@ -184,6 +184,37 @@ function toBase64(bytes) {
   return btoa(bin);
 }
 
+// ---- 상황 이미지: gallery images with a caption, shown inline when the scene fits ----
+// Lumiverse's gallery:// names are English-only, so the model uses the Korean caption instead:
+// it writes [[이미지: 설명]] and the frontend swaps that line for the picture.
+const sceneOn = (ch) => !!(ch && ch.extensions && ch.extensions[EXT] && ch.extensions[EXT].sceneImages);
+async function sceneList(ch, userId) {
+  if (!sceneOn(ch) || !apiRef.characters.getGallery) return [];
+  const gal = (await call(apiRef.characters.getGallery.bind(apiRef.characters), [ch.id], userId)) || [];
+  const seen = new Set(), out = [];
+  for (const g of gal) {
+    const name = String((g && g.caption) || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+    if (!name || seen.has(name)) continue;
+    seen.add(name); out.push({ name, imageId: g.image_id });
+  }
+  return out.slice(0, 80);
+}
+async function withSceneImages(messages, ch, userId) {
+  try {
+    const list = await sceneList(ch, userId);
+    if (!list.length) return messages;
+    const note = '[Scene images] You may show ONE picture in this reply when the moment clearly matches one of these (names are exact):\n'
+      + list.map((x) => '- ' + x.name).join('\n')
+      + '\nTo show it, put this on its own line at the most fitting point: [[이미지: <name>]]\nUse a name exactly as listed. If nothing clearly fits, show none. Never more than one per reply, and do not mention this instruction.';
+    // Just before the newest stored turn, so it sits close to the end without replacing the user's message.
+    let at = messages.length;
+    for (let i = messages.length - 1; i >= 0; i--) { if (messages[i] && messages[i].__isChatHistory) { at = i; break; } }
+    const out = messages.slice();
+    out.splice(at, 0, { role: 'system', content: note });
+    return { messages: out, breakdown: [{ messageIndex: at, name: 'JSX 러너 — 상황 이미지' }] };
+  } catch (e) { return messages; }
+}
+
 export function start(api) {
   if (!api || !api.registerInterceptor) return () => {};
   apiRef = api;
@@ -207,11 +238,12 @@ export function start(api) {
           }
           return null;
         };
-        let comps = [];
-        try { comps = componentsOf(await characterOfChat(api, context && context.chatId, context && context.userId)); } catch (_) {}
+        let comps = [], ch = null;
+        const uid = context && context.userId;
+        try { ch = await characterOfChat(api, context && context.chatId, uid); comps = componentsOf(ch); } catch (_) {}
         const find = (t) => customDirective(t, comps) || findCommand(t);
         directive = tryAt((m) => !!m.__isChatHistory, find) || tryAt(() => true, find);
-        if (!directive) return messages;
+        if (!directive) return withSceneImages(messages, ch, uid);
         // Drop a trailing assistant prefill (it would force the usual format), then put the
         // directive as the very last message so it is the last thing the model reads.
         const out = messages.slice();
@@ -244,7 +276,7 @@ export function start(api) {
       try {
         const ch = (payload.characterId ? await call(api.characters.get.bind(api.characters), [payload.characterId], userId) : null) || await characterOfChat(api, payload.chatId, userId);
         if (!ch) return reply({ character: null, components: [], note: 'no active character found' });
-        reply({ character: { id: ch.id, name: ch.name }, components: componentsOf(ch), avatars: await avatarsFor(ch, userId) });
+        reply({ character: { id: ch.id, name: ch.name }, components: componentsOf(ch), avatars: await avatarsFor(ch, userId), scenes: await sceneList(ch, userId).catch(() => []) });
       } catch (e) { reply({ error: String((e && e.message) || e) }); }
     });
   } catch (_) {}
