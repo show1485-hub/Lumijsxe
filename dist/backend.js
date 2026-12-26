@@ -111,12 +111,28 @@ function cleanComponents(list) {
     enabled: !(c && c.enabled === false)
   })).filter((c) => TAG_RE.test(c.tag));
 }
-async function characterOfChat(api, chatId) {
+async function call(fn, args, userId) {
+  if (userId) {
+    try {
+      const r = await fn(...args, userId);
+      if (r != null)
+        return r;
+    } catch (_) {}
+  }
   try {
-    const chat = chatId ? await api.chats.get(chatId) : await api.chats.getActive();
+    return await fn(...args);
+  } catch (_) {
+    return null;
+  }
+}
+async function characterOfChat(api, chatId, userId) {
+  try {
+    let chat = chatId ? await call(api.chats.get.bind(api.chats), [chatId], userId) : null;
+    if (!chat)
+      chat = await call(api.chats.getActive.bind(api.chats), [], userId);
     if (!chat || !chat.character_id)
       return null;
-    return await api.characters.get(chat.character_id);
+    return await call(api.characters.get.bind(api.characters), [chat.character_id], userId);
   } catch (e) {
     return null;
   }
@@ -146,25 +162,25 @@ ${arg ? `Command argument: "${arg}"
   return null;
 }
 var apiRef = null;
-async function imageUrl(id) {
+async function imageUrl(id, userId) {
   try {
-    const im = id && apiRef.images ? await apiRef.images.get(id, { specificity: "sm" }) : null;
+    const im = id && apiRef.images ? await call(apiRef.images.get.bind(apiRef.images), [id, { specificity: "sm" }], userId) : null;
     return im && im.url || "";
   } catch (e) {
     return "";
   }
 }
-async function avatarsFor(ch) {
+async function avatarsFor(ch, userId) {
   const out = [];
   try {
-    const url = ch.avatar_url || await imageUrl(ch.image_id);
+    const url = ch.avatar_url || await imageUrl(ch.image_id, userId);
     if (url || ch.image_id)
       out.push({ name: ch.name, url: url || "", imageId: ch.image_id || "" });
   } catch (_) {}
   try {
-    const p = apiRef.personas ? await apiRef.personas.getActive() : null;
+    const p = apiRef.personas ? await call(apiRef.personas.getActive.bind(apiRef.personas), [], userId) : null;
     if (p && p.image_id)
-      out.push({ name: p.name, url: await imageUrl(p.image_id), imageId: p.image_id });
+      out.push({ name: p.name, url: await imageUrl(p.image_id, userId), imageId: p.image_id });
   } catch (_) {}
   return out;
 }
@@ -207,7 +223,7 @@ function start(api) {
         };
         let comps = [];
         try {
-          comps = componentsOf(await characterOfChat(api, context && context.chatId));
+          comps = componentsOf(await characterOfChat(api, context && context.chatId, context && context.userId));
         } catch (_) {}
         const find = (t) => customDirective(t, comps) || findCommand(t);
         directive = tryAt((m) => !!m.__isChatHistory, find) || tryAt(() => true, find);
@@ -235,10 +251,12 @@ function start(api) {
       if (payload.type === "comp:avatarData") {
         let data = "", error = "";
         try {
-          const bytes = await api.images.readBinary(String(payload.imageId || ""));
+          const bytes = await call(api.images.readBinary.bind(api.images), [String(payload.imageId || "")], userId);
+          if (!bytes)
+            throw new Error("readBinary returned nothing");
           let mime = "image/png";
           try {
-            const im = await api.images.get(String(payload.imageId || ""));
+            const im = await call(api.images.get.bind(api.images), [String(payload.imageId || "")], userId);
             if (im && im.mime_type)
               mime = im.mime_type;
           } catch (_) {}
@@ -257,10 +275,10 @@ function start(api) {
         } catch (_) {}
       };
       try {
-        const ch = payload.characterId ? await api.characters.get(payload.characterId) : await characterOfChat(api, payload.chatId);
+        const ch = (payload.characterId ? await call(api.characters.get.bind(api.characters), [payload.characterId], userId) : null) || await characterOfChat(api, payload.chatId, userId);
         if (!ch)
-          return reply({ character: null, components: [] });
-        reply({ character: { id: ch.id, name: ch.name }, components: componentsOf(ch), avatars: await avatarsFor(ch) });
+          return reply({ character: null, components: [], note: "no active character found" });
+        reply({ character: { id: ch.id, name: ch.name }, components: componentsOf(ch), avatars: await avatarsFor(ch, userId) });
       } catch (e) {
         reply({ error: String(e && e.message || e) });
       }

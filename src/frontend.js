@@ -237,7 +237,9 @@ export function setup(ctx) {
   };
   try {
     if (ctx.onBackendMessage) compUnsubs.push(ctx.onBackendMessage((p) => {
-      if (!p || p.type !== 'comp:state' || p.error) return;
+      if (!p || p.type !== 'comp:state') return;
+      try { console.info('[JSX 러너] 캐릭터:', p.character && p.character.name, '· 컴포넌트', (p.components || []).length, '· 프로필', (p.avatars || []).map((a) => a.name), p.error || p.note || ''); } catch { /* ignore */ }
+      if (p.error) return;
       const m = {};
       for (const c of (p.components || [])) if (c.enabled !== false && c.tag && c.code) m[c.tag] = c.code;
       custom = m;
