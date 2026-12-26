@@ -566,35 +566,92 @@ function setup(ctx) {
       compUnsubs.push(ctx.events.on("CHAT_CHANGED", () => loadComps()));
     }
   } catch {}
-  async function toDataUrl(url) {
-    if (avatarCache.has(url))
-      return avatarCache.get(url);
-    let out = "";
+  function dataUrlBlob(d) {
+    const i = d.indexOf(","), mime = d.slice(5, i).split(";")[0] || "image/png";
+    const bin = view.atob(d.slice(i + 1)), u8 = new Uint8Array(bin.length);
+    for (let k = 0;k < bin.length; k++)
+      u8[k] = bin.charCodeAt(k);
+    return new view.Blob([u8], { type: mime });
+  }
+  async function shrink(blob) {
+    const bmp = await view.createImageBitmap(blob);
+    const S = 96, c = doc.createElement("canvas");
+    c.width = S;
+    c.height = S;
+    const g = c.getContext("2d");
+    const r = Math.max(S / bmp.width, S / bmp.height), w = bmp.width * r, h = bmp.height * r;
+    g.drawImage(bmp, (S - w) / 2, (S - h) / 3, w, h);
+    return c.toDataURL("image/jpeg", 0.85);
+  }
+  const avatarWaits = new Map;
+  try {
+    if (ctx.onBackendMessage)
+      compUnsubs.push(ctx.onBackendMessage((p) => {
+        if (!p || p.type !== "comp:avatarData")
+          return;
+        const r = avatarWaits.get(p.imageId);
+        if (r) {
+          avatarWaits.delete(p.imageId);
+          r(p.data || "");
+        }
+      }));
+  } catch {}
+  const viaBackend = (imageId) => new Promise((resolve) => {
+    if (!imageId || !ctx.sendToBackend)
+      return resolve("");
+    avatarWaits.set(imageId, resolve);
     try {
-      const res = await view.fetch(url, { credentials: "include" });
-      if (res.ok) {
-        const blob = await res.blob();
-        const bmp = await view.createImageBitmap(blob);
-        const S = 96, c = doc.createElement("canvas");
-        c.width = S;
-        c.height = S;
-        const g = c.getContext("2d");
-        const r = Math.max(S / bmp.width, S / bmp.height), w = bmp.width * r, h = bmp.height * r;
-        g.drawImage(bmp, (S - w) / 2, (S - h) / 3, w, h);
-        out = c.toDataURL("image/jpeg", 0.85);
-      }
+      ctx.sendToBackend({ type: "comp:avatarData", imageId });
     } catch {
-      out = "";
+      avatarWaits.delete(imageId);
+      resolve("");
     }
-    avatarCache.set(url, out);
+    view.setTimeout(() => {
+      if (avatarWaits.has(imageId)) {
+        avatarWaits.delete(imageId);
+        resolve("");
+      }
+    }, 15000);
+  });
+  async function toDataUrl(a) {
+    const key = a.imageId || a.url;
+    if (avatarCache.has(key))
+      return avatarCache.get(key);
+    let out = "";
+    if (a.url) {
+      try {
+        const res = await view.fetch(a.url, { credentials: "include" });
+        const type = res.headers.get("content-type") || "";
+        if (res.ok && type.startsWith("image/"))
+          out = await shrink(await res.blob());
+      } catch {
+        out = "";
+      }
+    }
+    if (!out && a.imageId) {
+      try {
+        const data = await viaBackend(a.imageId);
+        if (data)
+          out = await shrink(dataUrlBlob(data));
+      } catch {
+        out = "";
+      }
+    }
+    if (!out) {
+      try {
+        console.warn("[JSX 러너] 프로필 이미지를 못 불러왔어요:", a.name);
+      } catch {}
+    }
+    if (out)
+      avatarCache.set(key, out);
     return out;
   }
   async function loadAvatars(list) {
     const next = [];
     for (const a of list) {
-      if (!a || !a.url)
+      if (!a || !a.url && !a.imageId)
         continue;
-      const src = await toDataUrl(a.url);
+      const src = await toDataUrl(a);
       if (src)
         next.push({ name: a.name, src });
     }

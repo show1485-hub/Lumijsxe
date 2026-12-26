@@ -162,14 +162,20 @@ async function avatarsFor(ch) {
   const out = [];
   try {
     const url = ch.avatar_url || (await imageUrl(ch.image_id));
-    if (url) out.push({ name: ch.name, url });
+    if (url || ch.image_id) out.push({ name: ch.name, url: url || '', imageId: ch.image_id || '' });
   } catch (_) {}
   try {
     const p = apiRef.personas ? await apiRef.personas.getActive() : null;
-    const url = p && (await imageUrl(p.image_id));
-    if (p && url) out.push({ name: p.name, url });
+    if (p && p.image_id) out.push({ name: p.name, url: await imageUrl(p.image_id), imageId: p.image_id });
   } catch (_) {}
   return out;
+}
+// Fallback when the frontend cannot fetch the URL: send the original bytes as base64.
+function toBase64(bytes) {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  let bin = '';
+  for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  return btoa(bin);
 }
 
 export function start(api) {
@@ -216,6 +222,17 @@ export function start(api) {
   try {
     api.onFrontendMessage && api.onFrontendMessage(async (payload, userId) => {
       if (!payload || typeof payload.type !== 'string' || !payload.type.startsWith('comp:')) return;
+      if (payload.type === 'comp:avatarData') {
+        let data = '', error = '';
+        try {
+          const bytes = await api.images.readBinary(String(payload.imageId || ''));
+          let mime = 'image/png';
+          try { const im = await api.images.get(String(payload.imageId || '')); if (im && im.mime_type) mime = im.mime_type; } catch (_) {}
+          data = 'data:' + mime + ';base64,' + toBase64(bytes);
+        } catch (e) { error = String((e && e.message) || e); }
+        try { api.sendToFrontend({ type: 'comp:avatarData', imageId: payload.imageId, data, error }, userId); } catch (_) {}
+        return;
+      }
       const reply = (data) => { try { api.sendToFrontend(Object.assign({ type: 'comp:state', requestId: payload.requestId }, data), userId); } catch (_) {} };
       try {
         const ch = payload.characterId ? await api.characters.get(payload.characterId) : await characterOfChat(api, payload.chatId);
