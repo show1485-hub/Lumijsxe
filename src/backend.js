@@ -10,7 +10,7 @@ const COMMANDS = [
   {
     re: /!훔쳐보기\s*카톡\s*(.*)/,
     build: (arg) => {
-      const npc = firstWord(arg) || 'the NPC the user is with';
+      const npc = firstWord(arg) || '<name of the NPC currently in the scene>';
       return `${OVERRIDE}
 The user's character secretly opens ${npc}'s phone and looks at KakaoTalk. Language tag: kakaopeek. Format:
 \`\`\`kakaopeek
@@ -26,7 +26,7 @@ sender|HH:MM|message
   {
     re: /!슬쩍검색\s*(.*)/,
     build: (arg) => {
-      const npc = firstWord(arg) || 'the NPC the user is with';
+      const npc = firstWord(arg) || '<name of the NPC currently in the scene>';
       return `${OVERRIDE}
 The user's character secretly looks at ${npc}'s search history on Boggle (the in-world browser). Language tag: bogglelog. Format:
 \`\`\`bogglelog
@@ -43,7 +43,7 @@ result title|site|snippet
     build: (arg) => {
       const npc = firstWord(arg);
       const msg = arg.slice(npc.length).trim();
-      const who = npc || 'the NPC the user is with';
+      const who = npc || '<name of the NPC currently in the scene>';
       return `${OVERRIDE}
 The user's character and ${who} exchange KakaoTalk messages instead of talking in person. Language tag: kakao. Format:
 \`\`\`kakao
@@ -99,20 +99,35 @@ function findCommand(text) {
 
 export function start(api) {
   if (!api || !api.registerInterceptor) return () => {};
+  const log = (m) => { try { api.log && api.log.info && api.log.info('[JSX 러너] ' + m); } catch (_) {} };
   try {
     api.registerInterceptor(async (messages, context) => {
       try {
-        if (context && (context.generationType === 'impersonate' || context.generationType === 'quiet')) return messages;
-        // Prefer the newest stored user turn; presets may add their own user-role notes after history.
-        let idx = -1;
-        for (let i = messages.length - 1; i >= 0; i--) { const m = messages[i]; if (m && m.role === 'user' && m.__isChatHistory) { idx = i; break; } }
-        if (idx < 0) for (let i = messages.length - 1; i >= 0; i--) { if (messages[i] && messages[i].role === 'user') { idx = i; break; } }
-        if (idx < 0) return messages;
-        const directive = findCommand(textOf(messages[idx].content));
+        const type = context && context.generationType;
+        if (type === 'impersonate' || type === 'quiet' || type === 'continue') return messages;
+        // Find the newest user turn that holds a command. Stored chat turns first; some presets wrap
+        // history differently, so fall back to any user-role message near the end.
+        let directive = null;
+        const tryAt = (pred) => {
+          for (let i = messages.length - 1, n = 0; i >= 0 && n < 8; i--) {
+            const m = messages[i];
+            if (!m || m.role !== 'user' || !pred(m)) continue;
+            n++;
+            const d = findCommand(textOf(m.content));
+            if (d) return d;
+            if (m.__isChatHistory) return null; // newest stored user turn has no command: stop
+          }
+          return null;
+        };
+        directive = tryAt((m) => !!m.__isChatHistory) || tryAt(() => true);
         if (!directive) return messages;
+        // Drop a trailing assistant prefill (it would force the usual format), then put the
+        // directive as the very last message so it is the last thing the model reads.
         const out = messages.slice();
-        out[idx] = { ...messages[idx], content: appendText(messages[idx].content, directive) };
-        return out;
+        while (out.length && out[out.length - 1].role === 'assistant' && !out[out.length - 1].__isChatHistory) out.pop();
+        out.push({ role: 'user', content: directive });
+        log('command directive added');
+        return { messages: out, breakdown: [{ messageIndex: out.length - 1, name: 'JSX 러너 — 채팅 명령어' }] };
       } catch (e) { return messages; }
     }, 150); // run late, after other extensions have added their notes
   } catch (e) {

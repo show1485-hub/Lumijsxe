@@ -5,7 +5,7 @@ var COMMANDS = [
   {
     re: /!\uD6D4\uCCD0\uBCF4\uAE30\s*\uCE74\uD1A1\s*(.*)/,
     build: (arg) => {
-      const npc = firstWord(arg) || "the NPC the user is with";
+      const npc = firstWord(arg) || "<name of the NPC currently in the scene>";
       return `${OVERRIDE}
 The user's character secretly opens ${npc}'s phone and looks at KakaoTalk. Language tag: kakaopeek. Format:
 \`\`\`kakaopeek
@@ -21,7 +21,7 @@ sender|HH:MM|message
   {
     re: /!\uC2AC\uCA4D\uAC80\uC0C9\s*(.*)/,
     build: (arg) => {
-      const npc = firstWord(arg) || "the NPC the user is with";
+      const npc = firstWord(arg) || "<name of the NPC currently in the scene>";
       return `${OVERRIDE}
 The user's character secretly looks at ${npc}'s search history on Boggle (the in-world browser). Language tag: bogglelog. Format:
 \`\`\`bogglelog
@@ -38,7 +38,7 @@ result title|site|snippet
     build: (arg) => {
       const npc = firstWord(arg);
       const msg = arg.slice(npc.length).trim();
-      const who = npc || "the NPC the user is with";
+      const who = npc || "<name of the NPC currently in the scene>";
       return `${OVERRIDE}
 The user's character and ${who} exchange KakaoTalk messages instead of talking in person. Language tag: kakao. Format:
 \`\`\`kakao
@@ -74,15 +74,6 @@ function textOf(content) {
 `);
   return "";
 }
-function appendText(content, extra) {
-  if (typeof content === "string")
-    return content + `
-
-` + extra;
-  if (Array.isArray(content))
-    return [...content, { type: "text", text: extra }];
-  return extra;
-}
 function findCommand(text) {
   for (const line of String(text).split(`
 `)) {
@@ -100,34 +91,41 @@ function findCommand(text) {
 function start(api) {
   if (!api || !api.registerInterceptor)
     return () => {};
+  const log = (m) => {
+    try {
+      api.log && api.log.info && api.log.info("[JSX \uB7EC\uB108] " + m);
+    } catch (_) {}
+  };
   try {
     api.registerInterceptor(async (messages, context) => {
       try {
-        if (context && (context.generationType === "impersonate" || context.generationType === "quiet"))
+        const type = context && context.generationType;
+        if (type === "impersonate" || type === "quiet" || type === "continue")
           return messages;
-        let idx = -1;
-        for (let i = messages.length - 1;i >= 0; i--) {
-          const m = messages[i];
-          if (m && m.role === "user" && m.__isChatHistory) {
-            idx = i;
-            break;
+        let directive = null;
+        const tryAt = (pred) => {
+          for (let i = messages.length - 1, n = 0;i >= 0 && n < 8; i--) {
+            const m = messages[i];
+            if (!m || m.role !== "user" || !pred(m))
+              continue;
+            n++;
+            const d = findCommand(textOf(m.content));
+            if (d)
+              return d;
+            if (m.__isChatHistory)
+              return null;
           }
-        }
-        if (idx < 0)
-          for (let i = messages.length - 1;i >= 0; i--) {
-            if (messages[i] && messages[i].role === "user") {
-              idx = i;
-              break;
-            }
-          }
-        if (idx < 0)
-          return messages;
-        const directive = findCommand(textOf(messages[idx].content));
+          return null;
+        };
+        directive = tryAt((m) => !!m.__isChatHistory) || tryAt(() => true);
         if (!directive)
           return messages;
         const out = messages.slice();
-        out[idx] = { ...messages[idx], content: appendText(messages[idx].content, directive) };
-        return out;
+        while (out.length && out[out.length - 1].role === "assistant" && !out[out.length - 1].__isChatHistory)
+          out.pop();
+        out.push({ role: "user", content: directive });
+        log("command directive added");
+        return { messages: out, breakdown: [{ messageIndex: out.length - 1, name: "JSX \uB7EC\uB108 \u2014 \uCC44\uD305 \uBA85\uB839\uC5B4" }] };
       } catch (e) {
         return messages;
       }
