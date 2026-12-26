@@ -185,18 +185,14 @@ export function start(api) {
   } catch (e) {
     try { api.log && api.log.error && api.log.error('[JSX 러너] interceptor 등록 실패: ' + e); } catch (_) {}
   }
-  // Frontend <-> backend: load / save the active character's components.
+  // Frontend asks for the active character's components (read-only; editing is in 엔키폼).
   try {
     api.onFrontendMessage && api.onFrontendMessage(async (payload, userId) => {
       if (!payload || typeof payload.type !== 'string' || !payload.type.startsWith('comp:')) return;
       const reply = (data) => { try { api.sendToFrontend(Object.assign({ type: 'comp:state', requestId: payload.requestId }, data), userId); } catch (_) {} };
       try {
-        let ch = payload.characterId ? await api.characters.get(payload.characterId) : await characterOfChat(api, payload.chatId);
+        const ch = payload.characterId ? await api.characters.get(payload.characterId) : await characterOfChat(api, payload.chatId);
         if (!ch) return reply({ character: null, components: [] });
-        if (payload.type === 'comp:save') {
-          const ext = Object.assign({}, (ch.extensions && ch.extensions[EXT]) || {}, { components: cleanComponents(payload.components) });
-          ch = await api.characters.update(ch.id, { extensions: { [EXT]: ext } });
-        }
         reply({ character: { id: ch.id, name: ch.name }, components: componentsOf(ch) });
       } catch (e) { reply({ error: String((e && e.message) || e) }); }
     });

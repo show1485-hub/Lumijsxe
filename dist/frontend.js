@@ -212,31 +212,6 @@ var BUILTIN_BODIES = {
   bogglelog: BOGGLE_COMMON + BOGGLE_LOG
 };
 var TEMPLATES = Object.fromEntries(Object.entries(BUILTIN_BODIES).map(([k, v]) => [k, COMMON + v]));
-var BUILTIN_SAMPLES = {
-  kakao: `#room 민지
-#me 희
-희|21:03|야 뭐해
-민지|21:04|그냥 누워있음ㅋㅋ
-민지|21:04|왜? 심심해?`,
-  kakaopeek: `#owner 민지
-#rooms
-희|그냥 누워있음ㅋㅋ|21:04|0
-수아|야 걔한테 말했어?|20:51|5
-#open 희
-희|21:03|야 뭐해
-민지|21:04|그냥 누워있음ㅋㅋ
-#open 수아
-수아|20:50|야 걔한테 말했어?
-민지|20:51|아니ㅠㅠ 아직...`,
-  boggle: `#q 고양이 츄르 추천
-츄르 고르는 법|blog.cat|성분표부터 확인하세요
-인기 츄르 순위|news.pet|이번 달 1위는?`,
-  bogglelog: `#owner 민지
-02:14|좋아하는 사람한테 고백하는 법
-01:58|선물 추천 3만원
-#open 좋아하는 사람한테 고백하는 법
-고백 성공 팁 10가지|love.blog|진심이 중요해요`
-};
 function buildTemplate(lang, raw, custom) {
   const body = custom && custom[lang] || BUILTIN_BODIES[lang];
   return body ? "var RAW=" + JSON.stringify(raw) + `;
@@ -501,296 +476,43 @@ function setup(ctx) {
     }
   };
   view.addEventListener("message", onMsg);
-  let compState = { character: null, components: [], loading: true, error: "" };
-  let editing = null;
   let reqSeq = 0;
   const compUnsubs = [];
-  const applyCustom = () => {
-    const m = {};
-    for (const c of compState.components)
-      if (c.enabled !== false && c.tag && c.code)
-        m[c.tag] = c.code;
-    custom = m;
-    scan();
-  };
-  const toBackend = (type, extra) => {
-    try {
-      ctx.sendToBackend && ctx.sendToBackend(Object.assign({ type, requestId: ++reqSeq }, extra || {}));
-    } catch {}
-  };
   const loadComps = async () => {
     const chat = await activeChat();
-    toBackend("comp:load", { chatId: chat && (chat.id || chat.chatId) || null, characterId: chat && (chat.character_id || chat.characterId) || null });
-  };
-  const saveComps = (list) => {
-    if (!compState.character)
-      return;
-    compState.loading = true;
-    renderComp();
-    toBackend("comp:save", { characterId: compState.character.id, components: list });
+    try {
+      ctx.sendToBackend && ctx.sendToBackend({ type: "comp:load", requestId: ++reqSeq, chatId: chat && (chat.id || chat.chatId) || null, characterId: chat && (chat.character_id || chat.characterId) || null });
+    } catch {}
   };
   try {
     if (ctx.onBackendMessage)
       compUnsubs.push(ctx.onBackendMessage((p) => {
-        if (!p || p.type !== "comp:state")
+        if (!p || p.type !== "comp:state" || p.error)
           return;
-        if (p.error) {
-          compState.error = p.error;
-          compState.loading = false;
-          renderComp();
-          return;
-        }
-        compState = { character: p.character || null, components: p.components || [], loading: false, error: "" };
-        applyCustom();
-        renderComp();
+        const m = {};
+        for (const c of p.components || [])
+          if (c.enabled !== false && c.tag && c.code)
+            m[c.tag] = c.code;
+        custom = m;
+        scan();
       }));
-  } catch {}
-  try {
     if (ctx.events && ctx.events.on) {
-      compUnsubs.push(ctx.events.on("CHAT_SWITCHED", () => {
-        editing = null;
-        loadComps();
-      }));
+      compUnsubs.push(ctx.events.on("CHAT_SWITCHED", () => loadComps()));
       compUnsubs.push(ctx.events.on("CHAT_CHANGED", () => loadComps()));
     }
   } catch {}
-  let tab = null, styleOff = null, croot = null, previewFrame = null;
-  const ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 17.5h7M17.5 14v7"/></svg>';
-  try {
-    if (ctx.ui && ctx.ui.registerDrawerTab) {
-      tab = ctx.ui.registerDrawerTab({ id: "jsx-components", title: "컴포넌트", shortName: "컴포넌트", description: "봇카드에 넣는 JSX 컴포넌트와 명령어 관리", keywords: ["jsx", "component", "컴포넌트", "상태창", "ui"], headerTitle: "컴포넌트 관리", iconSvg: ICON });
-      croot = doc.createElement("div");
-      croot.className = "jxc";
-      (tab.root || tab.element || tab.container).appendChild(croot);
-      if (ctx.dom && ctx.dom.addStyle)
-        styleOff = ctx.dom.addStyle(`
-        .jxc{color:var(--lumiverse-text);font-size:13px;padding:12px;box-sizing:border-box}
-        .jxc *{box-sizing:border-box}.jxc button,.jxc input,.jxc textarea,.jxc select{font:inherit}
-        .jxc-card{border:1px solid var(--lumiverse-border);border-radius:12px;padding:11px;margin:8px 0;background:var(--lumiverse-fill-subtle)}
-        .jxc-muted{font-size:11px;color:var(--lumiverse-text-muted);line-height:1.5}
-        .jxc-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
-        .jxc-btn{border:1px solid var(--lumiverse-border);border-radius:8px;padding:7px 10px;background:var(--lumiverse-bg,transparent);color:var(--lumiverse-text);cursor:pointer}
-        .jxc-btn.primary{background:var(--lumiverse-primary);color:#fff;border-color:transparent}
-        .jxc-btn.danger{color:var(--lumiverse-danger,#e66)}
-        .jxc-label{display:block;margin:10px 0 4px;font-size:11px;color:var(--lumiverse-text-muted)}
-        .jxc-in{width:100%;border:1px solid var(--lumiverse-border);border-radius:8px;padding:8px;background:var(--lumiverse-bg,transparent);color:var(--lumiverse-text)}
-        .jxc-code{font:12px/1.45 ui-monospace,monospace;min-height:180px;white-space:pre;tab-size:2}
-        .jxc-tag{display:inline-block;font:11px ui-monospace,monospace;padding:1px 6px;border-radius:6px;background:var(--lumiverse-fill)}
-      `);
-    }
-  } catch {
-    tab = null;
-  }
-  const esc = (t) => String(t == null ? "" : t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-  const BUILTIN_NAMES = { kakao: "카톡 대화방", kakaopeek: "훔쳐보기 카톡", boggle: "Boggle 검색", bogglelog: "슬쩍검색 기록" };
-  const BUILTIN_CMDS = { kakao: "!카톡", kakaopeek: "!훔쳐보기 카톡", boggle: "!검색", bogglelog: "!슬쩍검색" };
-  function renderComp() {
-    if (!croot)
-      return;
-    previewFrame = null;
-    const st = compState;
-    if (st.loading && !st.character) {
-      croot.innerHTML = '<p class="jxc-muted">불러오는 중…</p>';
-      return;
-    }
-    if (!st.character) {
-      croot.innerHTML = '<p class="jxc-muted">캐릭터 대화방을 열면 그 봇카드의 컴포넌트를 관리할 수 있어요.</p><p class="jxc-row"><button class="jxc-btn" data-a="reload">새로고침</button></p>';
-      return;
-    }
-    const err = st.error ? `<p role="alert" style="color:var(--lumiverse-danger,#e66)">${esc(st.error)}</p>` : "";
-    if (editing !== null) {
-      renderEditor(err);
-      return;
-    }
-    const items = st.components.map((c, i) => `
-      <div class="jxc-card">
-        <div class="jxc-row" style="justify-content:space-between">
-          <b>${esc(c.name || c.tag)}</b>
-          <label class="jxc-muted"><input type="checkbox" data-a="toggle" data-i="${i}" ${c.enabled !== false ? "checked" : ""}> 사용</label>
-        </div>
-        <div class="jxc-muted" style="margin:4px 0 8px">블록 <span class="jxc-tag">\`\`\`${esc(c.tag)}</span>${c.command ? ` · 명령어 <span class="jxc-tag">${esc(c.command)}</span>` : ""}${BUILTIN_BODIES[c.tag] ? " · 기본 템플릿 대체" : ""}</div>
-        <div class="jxc-row"><button class="jxc-btn" data-a="edit" data-i="${i}">편집</button><button class="jxc-btn danger" data-a="del" data-i="${i}">삭제</button></div>
-      </div>`).join("");
-    const builtins = Object.keys(BUILTIN_BODIES).map((k) => `<option value="${k}">${esc(BUILTIN_NAMES[k])} (${k})</option>`).join("");
-    croot.innerHTML = `
-      <div class="jxc-muted">봇카드: <b style="color:var(--lumiverse-text)">${esc(st.character.name)}</b> — 여기서 저장한 컴포넌트는 이 캐릭터 카드 안에 들어가요.</div>
-      ${err}${st.loading ? '<p class="jxc-muted">저장 중…</p>' : ""}
-      ${items || '<p class="jxc-muted">아직 컴포넌트가 없어요.</p>'}
-      <div class="jxc-card">
-        <div class="jxc-row"><button class="jxc-btn primary" data-a="new">＋ 새 컴포넌트</button></div>
-        <label class="jxc-label">기본 템플릿을 복사해서 시작</label>
-        <div class="jxc-row"><select class="jxc-in" id="jxc-base" style="flex:1">${builtins}</select><button class="jxc-btn" data-a="copy">복사</button></div>
-        <p class="jxc-muted">기본 명령어(!카톡, !훔쳐보기 카톡, !검색, !슬쩍검색)는 항상 켜져 있어요. 같은 블록 이름으로 복사해 고치면 이 캐릭터에서만 디자인이 바뀌어요.</p>
-      </div>
-      <p class="jxc-row"><button class="jxc-btn" data-a="reload">새로고침</button></p>`;
-  }
-  function draftOf() {
-    if (editing === -1 || editing === -2)
-      return compState._draft;
-    return compState.components[editing];
-  }
-  function renderEditor(err) {
-    const c = draftOf() || {};
-    croot.innerHTML = `
-      <div class="jxc-row" style="justify-content:space-between"><button class="jxc-btn" data-a="back">‹ 목록</button><b>${editing < 0 ? "새 컴포넌트" : "컴포넌트 편집"}</b></div>
-      ${err}
-      <label class="jxc-label">이름</label><input class="jxc-in" id="jxc-name" value="${esc(c.name)}" placeholder="예: AMO 상태창">
-      <label class="jxc-label">블록 이름 (영문 소문자·숫자 — 모델이 \`\`\`이름 으로 출력)</label><input class="jxc-in" id="jxc-tag" value="${esc(c.tag)}" placeholder="예: status">
-      <label class="jxc-label">명령어 (선택, ! 로 시작)</label><input class="jxc-in" id="jxc-cmd" value="${esc(c.command)}" placeholder="예: !상태">
-      <label class="jxc-label">형식 지시 — 명령어를 쓰면 모델에게 전달돼요. {arg} = 명령어 뒤에 쓴 말</label>
-      <textarea class="jxc-in" id="jxc-ins" rows="5" placeholder="예: Show {{char}}'s status. Lines: #name <name> / hp|<now>|<max> / mp|<now>|<max>">${esc(c.instruction)}</textarea>
-      <label class="jxc-label">미리보기용 샘플 데이터 (블록 안에 들어갈 내용)</label>
-      <textarea class="jxc-in jxc-code" id="jxc-sample" style="min-height:90px">${esc(c.sample)}</textarea>
-      <label class="jxc-label">JSX 코드 — function App() 필수. RAW(블록 내용), D(파싱 결과), Phone·Scroll·Avatar·Bubbles 사용 가능</label>
-      <textarea class="jxc-in jxc-code" id="jxc-code" spellcheck="false">${esc(c.code)}</textarea>
-      <div class="jxc-row" style="margin-top:10px"><button class="jxc-btn" data-a="preview">미리보기</button><button class="jxc-btn primary" data-a="save">저장</button></div>
-      <div id="jxc-prev" style="margin-top:8px"></div>`;
-  }
-  function readForm() {
-    const v = (id) => (croot.querySelector("#" + id) || {}).value || "";
-    const base = draftOf() || {};
-    return Object.assign({}, base, {
-      id: base.id || "c" + Date.now().toString(36) + ++reqSeq,
-      name: v("jxc-name").trim(),
-      tag: v("jxc-tag").trim().toLowerCase(),
-      command: v("jxc-cmd").trim(),
-      instruction: v("jxc-ins"),
-      sample: v("jxc-sample"),
-      code: v("jxc-code"),
-      enabled: base.enabled !== false
-    });
-  }
-  function showError(msg) {
-    compState.error = msg;
-    renderComp();
-  }
-  const onClick = (e) => {
-    const b = e.target.closest && e.target.closest("[data-a]");
-    if (!b || b.tagName === "INPUT")
-      return;
-    const a = b.dataset.a, i = Number(b.dataset.i);
-    compState.error = "";
-    if (a === "reload") {
-      loadComps();
-      return;
-    }
-    if (a === "new") {
-      compState._draft = { enabled: true, code: `function App(){
-  return <div style={{padding:12,borderRadius:12,background:'#17121f',color:'#eee'}}>{RAW}</div>;
-}
-` };
-      editing = -1;
-      renderComp();
-      return;
-    }
-    if (a === "copy") {
-      const k = (croot.querySelector("#jxc-base") || {}).value;
-      if (!BUILTIN_BODIES[k])
-        return;
-      compState._draft = { enabled: true, name: BUILTIN_NAMES[k] + " (수정본)", tag: k, command: "", instruction: "", sample: BUILTIN_SAMPLES[k] || "", code: BUILTIN_BODIES[k].trim() + `
-` };
-      editing = -2;
-      renderComp();
-      return;
-    }
-    if (a === "edit") {
-      editing = i;
-      renderComp();
-      return;
-    }
-    if (a === "back") {
-      editing = null;
-      renderComp();
-      return;
-    }
-    if (a === "del") {
-      const c = compState.components[i];
-      if (c && view.confirm && !view.confirm(`'${c.name || c.tag}' 컴포넌트를 삭제할까요? 봇카드에서도 빠져요.`))
-        return;
-      saveComps(compState.components.filter((_, j) => j !== i));
-      return;
-    }
-    if (a === "preview") {
-      const f = readForm();
-      if (editing < 0)
-        compState._draft = f;
-      else
-        compState.components[editing] = f;
-      const box = croot.querySelector("#jxc-prev");
-      if (!box)
-        return;
-      box.innerHTML = "";
-      const iframe = doc.createElement("iframe");
-      iframe.setAttribute("sandbox", "allow-scripts");
-      iframe.setAttribute("scrolling", "no");
-      iframe.style.cssText = "width:100%;border:0;background:transparent;min-height:40px;display:block";
-      const id = "jxp" + ++seq;
-      frames.set(id, iframe);
-      if (previewFrame)
-        frames.delete(previewFrame);
-      previewFrame = id;
-      iframe.srcdoc = buildSrcdoc(buildTemplate(f.tag || "preview", f.sample, { [f.tag || "preview"]: f.code }));
-      box.appendChild(iframe);
-      return;
-    }
-    if (a === "save") {
-      const f = readForm();
-      if (!/^[a-z][a-z0-9_-]{0,30}$/.test(f.tag))
-        return showError("블록 이름은 영문 소문자로 시작하고, 소문자·숫자·-·_ 만 쓸 수 있어요.");
-      if (["jsx", "tsx", "react"].includes(f.tag))
-        return showError("jsx·tsx·react 는 블록 이름으로 쓸 수 없어요.");
-      if (f.command && !f.command.startsWith("!"))
-        return showError("명령어는 ! 로 시작해야 해요.");
-      if (!/function\s+App\s*\(/.test(f.code))
-        return showError("JSX 코드에 function App() { ... } 이 있어야 해요.");
-      const list = compState.components.slice();
-      const dup = list.findIndex((c, j) => c.tag === f.tag && j !== editing);
-      if (dup >= 0)
-        return showError(`블록 이름 '${f.tag}' 은 이미 다른 컴포넌트가 쓰고 있어요.`);
-      if (editing >= 0)
-        list[editing] = f;
-      else
-        list.push(f);
-      editing = null;
-      compState._draft = null;
-      saveComps(list);
-      return;
-    }
-  };
-  const onChange = (e) => {
-    const t = e.target;
-    if (t && t.dataset && t.dataset.a === "toggle") {
-      const list = compState.components.map((c, j) => j === Number(t.dataset.i) ? Object.assign({}, c, { enabled: t.checked }) : c);
-      saveComps(list);
-    }
-  };
-  if (croot) {
-    croot.addEventListener("click", onClick);
-    croot.addEventListener("change", onChange);
-  }
-  renderComp();
   loadComps();
+  const compTimer = view.setInterval(() => {
+    if (!doc.hidden)
+      loadComps();
+  }, 20000);
   const compCleanup = () => {
+    view.clearInterval(compTimer);
     compUnsubs.forEach((u) => {
       try {
         u();
       } catch {}
     });
-    if (croot) {
-      croot.removeEventListener("click", onClick);
-      croot.removeEventListener("change", onChange);
-      croot.remove();
-    }
-    if (styleOff) {
-      try {
-        styleOff();
-      } catch {}
-    }
-    if (tab && tab.destroy) {
-      try {
-        tab.destroy();
-      } catch {}
-    }
   };
   let timer = null;
   const obs = new view.MutationObserver(() => {
